@@ -2,6 +2,7 @@
 
 package uk.newbroman.dune
 
+import androidx.compose.foundation.layout.heightIn
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -273,7 +274,11 @@ fun AppsRow(vm: LauncherVM, hub: String, packages: List<String>, words: List<Str
             // icons are drawn off the main thread; the menu opens when they're ready
             val load = { scope.launch { list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { hubApps(ctx, vm, packages, words, hub) } } }
             Chip("apps ▾") { load() }
-            DropdownMenu(list != null, onDismissRequest = { list = null }) {
+            // at most ~60% of the screen tall (it scrolls inside), so it never runs under the phone's own buttons;
+            // "+ add an app…" first, where a long list can't push it out of reach
+            val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.6f).dp
+            DropdownMenu(list != null, onDismissRequest = { list = null }, modifier = Modifier.heightIn(max = maxH)) {
+                DropdownMenuItem(text = { Text("+ add an app…", color = Sand) }, onClick = { list = null; picking = true })
                 if (list?.isEmpty() == true) DropdownMenuItem(text = { Text("No apps here yet") }, onClick = { list = null })
                 list?.forEach { a ->
                     DropdownMenuItem(text = { Text(a.label) },
@@ -293,7 +298,6 @@ fun AppsRow(vm: LauncherVM, hub: String, packages: List<String>, words: List<Str
                         } },
                         onClick = { list = null; rememberLast(a.pkg); open(a) })
                 }
-                DropdownMenuItem(text = { Text("+ add an app…", color = Sand) }, onClick = { list = null; picking = true })
             }
         }
     }
