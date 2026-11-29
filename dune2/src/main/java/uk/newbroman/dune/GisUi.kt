@@ -89,7 +89,7 @@ fun LayersSheet(
     var addingWeb by remember { mutableStateOf(false) }
     var menu by remember { mutableStateOf<String?>(null) }
     Sheet("Layers", onClose) {
-        LazyColumn(Modifier.weight(1f, fill = false)) {
+        ScrollColumn(Modifier.weight(1f, fill = false)) {
             if (layers.isEmpty()) item { Note("No layers yet.") }
             items(layers, key = { it.id }) { l ->
                 Row(Modifier.fillMaxWidth().padding(vertical = 2.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -104,7 +104,7 @@ fun LayersSheet(
                     }
                     Box {
                         Text("⋯", color = Dim, fontSize = 20.sp, modifier = Modifier.combinedClickable { menu = l.id }.padding(horizontal = 10.dp, vertical = 4.dp))
-                        androidx.compose.material3.DropdownMenu(menu == l.id, onDismissRequest = { menu = null }) {
+                        DuneMenu(menu == l.id, onDismissRequest = { menu = null }) {
                             @Composable fun item(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem(text = { Text(t) }, onClick = { menu = null; f() })
                             item("Next colour") { onChange(layers.map { if (it.id == l.id) it.copy(color = Gis.COLORS[(Gis.COLORS.indexOf(l.color) + 1) % Gis.COLORS.size]) else it }) }
                             if (l.isWeb) {
@@ -143,7 +143,7 @@ private fun WmsSheet(onAdd: (String, String, String, String?, Double) -> Unit, o
     var found by remember { mutableStateOf<List<Pair<String, String>>?>(null) }
     var msg by remember { mutableStateOf<String?>(null) }
     Sheet("Add a web map", onClose) {
-        LazyColumn(Modifier.weight(1f, fill = false)) {
+        ScrollColumn(Modifier.weight(1f, fill = false)) {
             item { Note("Ready to use (Wales and Britain):") }
             items(WMS_PRESETS) { p -> LinkRow(p.label) { onAdd(p.label, p.url, p.layers, p.attr, p.opacity) } }
             item {
@@ -168,7 +168,7 @@ private fun WmsSheet(onAdd: (String, String, String, String?, Double) -> Unit, o
 fun SurveyMenu(open: Boolean, count: Int, grid: Boolean, onDismiss: () -> Unit, js: (String) -> Unit,
                onGrid: () -> Unit, onExport: (fmt: String, qfield: Boolean) -> Unit) {
     var confirm by remember { mutableStateOf(false) }
-    androidx.compose.material3.DropdownMenu(open, onDismissRequest = { onDismiss(); confirm = false }) {
+    DuneMenu(open, onDismissRequest = { onDismiss(); confirm = false }) {
         @Composable fun item(t: String, f: () -> Unit) = androidx.compose.material3.DropdownMenuItem(text = { Text(t) }, onClick = { onDismiss(); f() })
         item("Add a point at my position") { js("gisAddPoint('gps')") }
         item("Add a point at the map centre") { js("gisAddPoint('centre')") }

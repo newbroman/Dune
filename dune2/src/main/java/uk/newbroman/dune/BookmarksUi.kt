@@ -120,7 +120,7 @@ private fun BookmarkRow(vm: LauncherVM, b: Bookmark) {
             Text(Bookmarks.host(b.url) + (if (b.folder.isNotEmpty()) "  ·  " + b.folder.substringAfterLast(" › ") else ""),
                 color = Dim, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             Text(b.url, color = Dim, fontSize = 12.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             DropdownMenuItem(text = { Text(if (fav) "Remove from favourites" else "Add to favourites") },
@@ -157,7 +157,7 @@ private fun PinRow(vm: LauncherVM, p: Pinned) {
                 Text("on the home screen", color = Dim, fontSize = 12.sp)
             }
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text(if (fav) "Remove from favourites" else "Add to favourites") },
                 onClick = { menu = false; vm.store.toggleFavourite(key) })
             DropdownMenuItem(text = { Text("Remove link") }, onClick = {

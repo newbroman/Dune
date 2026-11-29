@@ -94,7 +94,7 @@ object LearnHub : Hub {
                 Spacer(Modifier.weight(1f))
                 Box {
                     MapAction("more ▾") { more = true }
-                    DropdownMenu(more, onDismissRequest = { more = false }) {
+                    DuneMenu(more, onDismissRequest = { more = false }) {
                         DropdownMenuItem(text = { Text("Rozmowa (conversation)") }, onClick = { more = false; vm.screen = Screen.ROZMOWA })
                         vm.webApps.filter { it.isLanguage && !it.url.contains("/cloze") && !it.url.contains("/rozmowa") }.forEach { w ->
                             DropdownMenuItem(text = { Text(w.label) }, onClick = { more = false; vm.openWeb(w) })

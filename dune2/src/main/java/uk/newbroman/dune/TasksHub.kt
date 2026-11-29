@@ -97,7 +97,7 @@ private fun NoteCard(vm: LauncherVM, n: Note) {
             Text(n.text, color = Fg, fontSize = 15.sp, maxLines = 6, overflow = TextOverflow.Ellipsis)
             Text(ago(n.time), color = Faint, fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Make it a task") }, onClick = { menu = false; vm.store.addTask(n.text.lineSequence().first()) })
             DropdownMenuItem(text = { Text("Share") }, onClick = {
                 menu = false; act.tryStart(Intent.createChooser(Intent(Intent.ACTION_SEND).setType("text/plain").putExtra(Intent.EXTRA_TEXT, n.text), "Share note"))

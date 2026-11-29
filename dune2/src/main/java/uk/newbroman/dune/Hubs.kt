@@ -206,7 +206,7 @@ fun HubScreen(vm: LauncherVM) {
 /** A hub page with a title and a scrolling list, the usual shape. */
 @Composable
 fun HubPage(title: String, gestures: NestedScrollConnection, trailing: @Composable () -> Unit = {}, content: LazyListScope.() -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(gestures).padding(horizontal = 24.dp)) {
+    ScrollColumn(Modifier.fillMaxSize().nestedScroll(gestures).padding(horizontal = 24.dp)) {
         item {
             Row(Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(title, color = Fg, fontSize = 30.sp, fontWeight = androidx.compose.ui.text.font.FontWeight.Light, modifier = Modifier.weight(1f))
@@ -274,10 +274,8 @@ fun AppsRow(vm: LauncherVM, hub: String, packages: List<String>, words: List<Str
             // icons are drawn off the main thread; the menu opens when they're ready
             val load = { scope.launch { list = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) { hubApps(ctx, vm, packages, words, hub) } } }
             Chip("apps ▾") { load() }
-            // at most ~60% of the screen tall (it scrolls inside), so it never runs under the phone's own buttons;
-            // "+ add an app…" first, where a long list can't push it out of reach
-            val maxH = (androidx.compose.ui.platform.LocalConfiguration.current.screenHeightDp * 0.6f).dp
-            DropdownMenu(list != null, onDismissRequest = { list = null }, modifier = Modifier.heightIn(max = maxH)) {
+            // DuneMenu keeps clear of the phone's own buttons and scrolls; "+ add an app…" first, where a long list can't push it out of reach
+            DuneMenu(list != null, onDismissRequest = { list = null }) {
                 DropdownMenuItem(text = { Text("+ add an app…", color = Sand) }, onClick = { list = null; picking = true })
                 if (list?.isEmpty() == true) DropdownMenuItem(text = { Text("No apps here yet") }, onClick = { list = null })
                 list?.forEach { a ->
@@ -315,7 +313,7 @@ fun AppPicker(vm: LauncherVM, exclude: Set<String>, onPick: (String) -> Unit, on
         text = {
             Column {
                 androidx.compose.material3.OutlinedTextField(q, { q = it }, singleLine = true, label = { Text("Search") }, modifier = Modifier.fillMaxWidth())
-                LazyColumn(Modifier.height(360.dp).padding(top = 8.dp)) {
+                ScrollColumn(Modifier.heightIn(max = (popupMaxHeight() - 220.dp).coerceIn(160.dp, 360.dp)).padding(top = 8.dp)) {
                     val list = vm.apps.filter { it.pkg !in exclude && (q.isBlank() || it.label.contains(q.trim(), ignoreCase = true)) }.distinctBy { it.pkg }
                     items(list.size) { i ->
                         val a = list[i]
@@ -346,7 +344,7 @@ object HomeHub : Hub {
         val list = rememberLazyListState()
         LaunchedEffect(vm.homeTick) { list.scrollToItem(0) }
         val isDefault = remember(vm.resumeTick) { Actions.isDefaultHome(ctx) }
-        LazyColumn(Modifier.fillMaxSize().nestedScroll(gestures).padding(horizontal = 24.dp), state = list) {
+        ScrollColumn(Modifier.fillMaxSize().nestedScroll(gestures).padding(horizontal = 24.dp), state = list) {
             if (!isDefault) item {
                 Text("Make Dune your home app  →", color = Sand, fontSize = 15.sp,
                     modifier = Modifier.padding(top = 16.dp).combinedClickable { Actions.homeSettings(ctx) })
@@ -424,7 +422,7 @@ fun HubSettings(vm: LauncherVM) {
     Box {
         var pick by remember { mutableStateOf(false) }
         LinkRow("Left of Home: " + (left?.let { Hubs.byId(it)?.title } ?: "nothing")) { pick = true }
-        androidx.compose.material3.DropdownMenu(pick, onDismissRequest = { pick = false }) {
+        DuneMenu(pick, onDismissRequest = { pick = false }) {
             (listOf<Hub?>(null) + Hubs.ALL.filter { it.id != "home" }).forEach { h ->
                 androidx.compose.material3.DropdownMenuItem(text = { Text((if (h?.id == left) "● " else "    ") + (h?.title ?: "Nothing – Home is the first page")) },
                     onClick = { pick = false; s.leftHub.set(h?.id ?: "") })

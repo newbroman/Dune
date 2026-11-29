@@ -116,7 +116,7 @@ fun WidgetPickerScreen(vm: LauncherVM) {
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
         )
         val q = query.trim().lowercase()
-        LazyColumn(Modifier.weight(1f)) {
+        ScrollColumn(Modifier.weight(1f)) {
             items(providers.filter { (_, wl, al) ->
                 q.isEmpty() || wl.lowercase().contains(q) || al.lowercase().contains(q)
             }, key = { it.first.provider.flattenToString() }) { (p, widgetLabel, appLabel) ->

@@ -418,7 +418,7 @@ private fun FavIcon(vm: LauncherVM, a: AppEntry) {
                 .combinedClickable(onLongClick = { menu = true }, onClick = { vm.launch(a) })
                 .padding(8.dp)
         ) { AppIcon(vm, a, 50.dp) }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             Text(a.label, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             DropdownMenuItem(text = { Text("Move left") }, onClick = { menu = false; s.moveFavourite(a.key, -1) })
             DropdownMenuItem(text = { Text("Move right") }, onClick = { menu = false; s.moveFavourite(a.key, 1) })
@@ -440,7 +440,7 @@ private fun FavPinIcon(vm: LauncherVM, p: Pinned) {
                 .combinedClickable(onLongClick = { menu = true }, onClick = { vm.launchPinned(p) })
                 .padding(8.dp)
         ) { LinkIcon(vm, p, 50.dp) }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             Text(p.label, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             DropdownMenuItem(text = { Text("Move left") }, onClick = { menu = false; s.moveFavourite(key, -1) })
             DropdownMenuItem(text = { Text("Move right") }, onClick = { menu = false; s.moveFavourite(key, 1) })
@@ -460,7 +460,7 @@ private fun FavWebIcon(vm: LauncherVM, w: WebApp) {
                 .combinedClickable(onLongClick = { menu = true }, onClick = { vm.openWeb(w) })
                 .padding(8.dp)
         ) { WebIcon(vm, w, 50.dp) }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             Text(w.label, color = Dim, fontSize = 13.sp, modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp))
             DropdownMenuItem(text = { Text("Move left") }, onClick = { menu = false; s.moveFavourite(key, -1) })
             DropdownMenuItem(text = { Text("Move right") }, onClick = { menu = false; s.moveFavourite(key, 1) })
@@ -534,7 +534,7 @@ internal fun KeepTermuxAliveDialog(vm: LauncherVM, onClose: () -> Unit) {
         onDismissRequest = onClose,
         title = { Text("Keep Termux alive") },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.scrollWithBar()) {
                 Text("Android stops background apps to save power; a session or Tailscale in Termux then times out. " +
                     "Connect takes Termux's wake lock while it runs and uses keepalives, mosh and tmux, but these switches matter too:",
                     color = Dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 8.dp))
@@ -665,7 +665,7 @@ fun DrawerScreen(vm: LauncherVM) {
                 Box { if (query.isEmpty()) Text("Search or ask…", color = Faint, fontSize = 22.sp); inner() }
             },
         )
-        LazyColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(gestures)) {
+        ScrollColumn(Modifier.weight(1f).fillMaxWidth().nestedScroll(gestures)) {
             items(visible, key = { it.key }) { a -> AppRow(vm, a) }
             commandResults(vm, ctx as MainActivity, query, found, aiReady) { query = "" }
             if (q.length >= 2) Hubs.enabled(s).flatMap { it.search(ctx, vm, query.trim()) }.forEachIndexed { i, (label, go) ->
@@ -712,7 +712,7 @@ private fun AppRow(vm: LauncherVM, a: AppEntry) {
             Text(a.label, color = Fg, fontSize = 20.sp)
             if (fav) Text("  •", color = Sand, fontSize = 20.sp)
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(
                 text = { Text(if (fav) "Remove from favourites" else "Add to favourites") },
                 onClick = { menu = false; s.toggleFavourite(a.key) })
@@ -772,7 +772,7 @@ fun SettingsScreen(vm: LauncherVM) {
         if (query.isNotBlank()) {
             val words = query.trim().lowercase().split(Regex("\\s+"))
             val hits = SETTINGS_INDEX.filter { (label, sec) -> val t = (label + " " + sec).lowercase(); words.all { it in t } }
-            LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
+            ScrollColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp)) {
                 if (hits.isEmpty()) item { Note("No setting matches “$query”") }
                 items(hits) { (label, sec) ->
                     Column(Modifier.fillMaxWidth().combinedClickable { jump(sec) }.padding(vertical = 8.dp)) {
@@ -783,7 +783,7 @@ fun SettingsScreen(vm: LauncherVM) {
             }
             return@Column
         }
-    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), state = list) {
+    ScrollColumn(Modifier.fillMaxSize().padding(horizontal = 24.dp), state = list) {
         val c = Counting(this, heads)
         with(c) {
 
@@ -1107,7 +1107,7 @@ private fun GroupRow(vm: LauncherVM, name: String, list: List<AppEntry>) {
             Text(name, color = Fg, fontSize = 15.sp, fontWeight = FontWeight.Light, modifier = Modifier.weight(1f))
             if (count > 0) Text("$count", color = Dim, fontSize = 11.sp)
         }
-        if (name in vm.store.customGroups) DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        if (name in vm.store.customGroups) DuneMenu(menu, onDismissRequest = { menu = false }) {
             DropdownMenuItem(text = { Text("Delete group (apps go back to automatic)") },
                 onClick = { menu = false; vm.store.removeGroup(name) })
         }
@@ -1171,7 +1171,7 @@ private fun GridApp(vm: LauncherVM, a: AppEntry) {
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 5.dp)
             )
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             if (menu) vm.appShortcuts(a).forEach { sc ->
                 DropdownMenuItem(text = { Text("› " + (sc.shortLabel ?: "")) }, onClick = { menu = false; vm.launchShortcutInfo(sc) })
             }
@@ -1199,7 +1199,7 @@ private fun MoveDialog(vm: LauncherVM, a: AppEntry) {
         onDismissRequest = done,
         title = { Text(a.label) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column(Modifier.scrollWithBar()) {
                 Text("Tap a group to move it there; tap “copy” to show it in that group too.",
                     color = Dim, fontSize = 13.sp, modifier = Modifier.padding(bottom = 6.dp))
                 val copies = vm.store.groupCopies[a.key].orEmpty()
@@ -1263,7 +1263,7 @@ private fun GridLink(vm: LauncherVM, p: Pinned) {
                 textAlign = TextAlign.Center, modifier = Modifier.padding(top = 5.dp)
             )
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false }) {
             val key = vm.pinKey(p)
             DropdownMenuItem(text = { Text(if (key in vm.store.favourites) "Remove from favourites" else "Add to favourites") },
                 onClick = { menu = false; vm.store.toggleFavourite(key) })
@@ -1376,7 +1376,7 @@ private fun GridWeb(vm: LauncherVM, w: WebApp) {
     val fav = key in vm.store.favourites
     var menu by remember { mutableStateOf(false) }
     Box {
-    DropdownMenu(menu, onDismissRequest = { menu = false }) {
+    DuneMenu(menu, onDismissRequest = { menu = false }) {
         DropdownMenuItem(text = { Text(if (fav) "Remove from favourites" else "Add to favourites") },
             onClick = { menu = false; vm.store.toggleFavourite(key) })
     }
@@ -1398,7 +1398,7 @@ private fun GridWeb(vm: LauncherVM, w: WebApp) {
 /** A side page of the home screen: a heading and a scrolling list, over the sky. */
 @Composable
 internal fun SidePage(title: String, gestures: NestedScrollConnection, content: androidx.compose.foundation.lazy.LazyListScope.() -> Unit) {
-    LazyColumn(Modifier.fillMaxSize().nestedScroll(gestures).padding(horizontal = 24.dp)) {
+    ScrollColumn(Modifier.fillMaxSize().nestedScroll(gestures).padding(horizontal = 24.dp)) {
         item { Text(title, color = Fg, fontSize = 30.sp, fontWeight = FontWeight.Light, modifier = Modifier.padding(top = 36.dp, bottom = 12.dp)) }
         content()
         item { Spacer(Modifier.height(32.dp)) }

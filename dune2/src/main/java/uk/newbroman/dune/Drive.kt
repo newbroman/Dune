@@ -444,7 +444,7 @@ private fun StopButton(vm: LauncherVM, modifier: Modifier) {
 @Composable
 private fun TileGrid(tiles: List<TileSpec>, columns: Int, fill: Boolean) {
     val rows = tiles.chunked(columns)
-    Column(if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().verticalScroll(rememberScrollState())) {
+    Column(if (fill) Modifier.fillMaxSize() else Modifier.fillMaxWidth().scrollWithBar()) {
         rows.forEach { row ->
             Row(if (fill) Modifier.fillMaxWidth().weight(1f) else Modifier.fillMaxWidth()) {
                 row.forEach { t -> Tile(t.title, t.sub, t.highlight, fill, t.onClick) }
@@ -500,7 +500,7 @@ private fun MessagesPanel(vm: LauncherVM, messages: List<NotifItem>, close: () -
             Text("read all", color = Sand, fontSize = 16.sp, modifier = Modifier.combinedClickableCompat { Drive.readMessages(act) }.padding(10.dp))
             Text("back", color = Dim, fontSize = 16.sp, modifier = Modifier.combinedClickableCompat(close).padding(10.dp))
         }
-        Column(Modifier.verticalScroll(rememberScrollState())) {
+        Column(Modifier.scrollWithBar()) {
             if (messages.isEmpty()) Text("No new messages", color = Dim, fontSize = 18.sp, modifier = Modifier.padding(12.dp))
             messages.take(8).forEach { n ->
                 Surface(shape = RoundedCornerShape(16.dp), color = Color(0xFF15140F), border = BorderStroke(1.dp, Faint),

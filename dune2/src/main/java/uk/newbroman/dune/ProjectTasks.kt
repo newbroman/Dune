@@ -175,7 +175,7 @@ fun ProjectTasksBlock(vm: LauncherVM) {
                     Text(t.text, color = if (t.done) Faint else Fg, fontSize = 15.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                         textDecoration = if (t.done) TextDecoration.LineThrough else null)
                 }
-                DropdownMenu(menu, onDismissRequest = { menu = false }) {
+                DuneMenu(menu, onDismissRequest = { menu = false }) {
                     DropdownMenuItem(text = { Text("Open on GitHub") }, onClick = { menu = false; act.tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(t.url))) })
                     DropdownMenuItem(text = { Text("Ask Claude about this") }, onClick = { menu = false; Assistant.askClaude(act, "${p.name}: ${t.text}") })
                     DropdownMenuItem(text = { Text("Copy to my tasks") }, onClick = { menu = false; s.addTask(t.text, p.name) })
@@ -213,7 +213,7 @@ private fun MyTask(vm: LauncherVM, t: Task, projects: List<ClaudeProject>) {
             Spacer(Modifier.width(12.dp))
             Text(t.text, fontSize = 17.sp, color = if (t.done) Faint else Fg, textDecoration = if (t.done) TextDecoration.LineThrough else null)
         }
-        DropdownMenu(menu, onDismissRequest = { menu = false; moving = false }) {
+        DuneMenu(menu, onDismissRequest = { menu = false; moving = false }) {
             if (!moving) {
                 DropdownMenuItem(text = { Text(if (t.project == null) "Put in a project ▸" else "Move to another project ▸") }, onClick = { moving = true })
                 val p = projects.firstOrNull { it.name == t.project }
@@ -248,7 +248,7 @@ private fun AddTask(s: Store, projects: List<ClaudeProject>) {
         if (projects.isNotEmpty()) Box {
             Text((proj?.let { "✳ " + it.take(14) } ?: "no project") + " ▾", color = if (proj != null) Sand else Faint, fontSize = 12.sp,
                 modifier = Modifier.combinedClickable { pick = true }.padding(6.dp))
-            DropdownMenu(pick, onDismissRequest = { pick = false }) {
+            DuneMenu(pick, onDismissRequest = { pick = false }) {
                 DropdownMenuItem(text = { Text("No project") }, onClick = { proj = null; pick = false })
                 projects.forEach { p -> DropdownMenuItem(text = { Text(p.name) }, onClick = { proj = p.name; pick = false }) }
             }

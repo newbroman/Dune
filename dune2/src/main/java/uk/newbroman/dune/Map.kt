@@ -372,7 +372,7 @@ fun MapPage(vm: LauncherVM, active: Boolean) {
                 Text(source.label + "  ▾", color = Fg, fontSize = 17.sp, fontWeight = FontWeight.Light, maxLines = 1,
                     overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
                     modifier = Modifier.combinedClickable { picking = true }.padding(vertical = 8.dp))
-                androidx.compose.material3.DropdownMenu(picking, onDismissRequest = { picking = false }) {
+                DuneMenu(picking, onDismissRequest = { picking = false }) {
                     MAP_SOURCES.forEach { s ->
                         androidx.compose.material3.DropdownMenuItem(
                             text = { Text((if (s.id == source.id) "● " else "    ") + s.label) },
@@ -392,7 +392,7 @@ fun MapPage(vm: LauncherVM, active: Boolean) {
             }
             Box {
                 MapAction("tracks ▾") { scope.launch { trackMenu = withContext(Dispatchers.IO) { Tracks.list(act) } } }
-                androidx.compose.material3.DropdownMenu(trackMenu != null, onDismissRequest = { trackMenu = null }) {
+                DuneMenu(trackMenu != null, onDismissRequest = { trackMenu = null }) {
                     if (trackMenu?.isEmpty() == true) androidx.compose.material3.DropdownMenuItem(text = { Text("No saved tracks yet") }, onClick = { trackMenu = null })
                     if (showing != null) androidx.compose.material3.DropdownMenuItem(text = { Text("Hide “${showing!!.name}”") }, onClick = {
                         trackMenu = null; showing = null; showingPts = null; web.evaluateJavascript("hideTrack()", null) })
@@ -472,7 +472,7 @@ fun MapPage(vm: LauncherVM, active: Boolean) {
             Box {
                 var apps by remember { mutableStateOf<List<MapApp>?>(null) }
                 MapAction("apps ▾") { apps = mapApps(act, vm) }
-                androidx.compose.material3.DropdownMenu(apps != null, onDismissRequest = { apps = null }) {
+                DuneMenu(apps != null, onDismissRequest = { apps = null }) {
                     if (apps?.isEmpty() == true) androidx.compose.material3.DropdownMenuItem(text = { Text("No map apps found") }, onClick = { apps = null })
                     apps?.forEach { m ->
                         androidx.compose.material3.DropdownMenuItem(
@@ -606,7 +606,7 @@ private fun PlaceSearch(vm: LauncherVM, here: Location?, active: Boolean, onPlac
     }
     results?.let { list ->
         // A short scrolling list, so the map keeps its room even with the keyboard up.
-        Column(Modifier.padding(start = 24.dp, end = 12.dp).heightIn(max = 200.dp).verticalScroll(rememberScrollState())) {
+        Column(Modifier.padding(start = 24.dp, end = 12.dp).heightIn(max = 200.dp).scrollWithBar()) {
             list.forEach { f ->
                 Column(Modifier.fillMaxWidth().combinedClickable {
                     job?.cancel(); picked = f; results = null; routeInfo = null; focus.clearFocus(); onPlace(f)
