@@ -233,7 +233,7 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); runCatching { widgetHost.startListening() } }
-    override fun onStop() { super.onStop(); runCatching { widgetHost.stopListening() } }
+    override fun onStop() { super.onStop(); runCatching { widgetHost.stopListening() }; rememberLogger() }
 
     companion object { private const val REQ_CONFIGURE = 9001 }
 
@@ -312,6 +312,7 @@ class MainActivity : ComponentActivity() {
         Briefing.schedule(this)
         LeaveNow.plan(this)
         if (savedInstanceState == null) briefingIntent(intent)
+        if (vm.screen == Screen.HOME) restoreLogger()
         onBackPressedDispatcher.addCallback(this) { vm.back() }
         setContent { DuneApp(vm) }
     }
@@ -323,7 +324,27 @@ class MainActivity : ComponentActivity() {
         if (briefingIntent(intent)) return
         if (openedFile(intent)) { vm.goHome(); vm.jumpHub = "map"; return }
         if (intent.getBooleanExtra("drive", false) && Drive.fromDune(this, intent)) { intent.removeExtra("drive"); Drive.set(this, true); vm.screen = Screen.DRIVE }
-        else { vm.goHome(); intent.getStringExtra("hub")?.let { intent.removeExtra("hub"); vm.jumpHub = it } }
+        else {
+            // Coming back to Dune from another app (Home pressed while away) with the well logger open: a round of
+            // readings is under way, so go back to it. Home pressed while looking at the logger still goes home.
+            val returning = !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            if (returning && vm.screen == Screen.WELLS && intent.getStringExtra("hub") == null) return
+            vm.goHome(); intent.getStringExtra("hub")?.let { intent.removeExtra("hub"); vm.jumpHub = it }
+        }
+    }
+
+    /** The logger was open when Dune went to the background: kept in mind for 3 hours, so even if Android closed Dune
+     *  meanwhile, it opens straight back onto the logger (whose readings are saved in its own storage). */
+    private fun rememberLogger() {
+        val p = getSharedPreferences("dune_wells", 0).edit()
+        if (vm.screen == Screen.WELLS) p.putLong("openAt", System.currentTimeMillis()).putString("from", vm.wellsFrom) else p.remove("openAt")
+        p.apply()
+    }
+
+    private fun restoreLogger() {
+        val p = getSharedPreferences("dune_wells", 0)
+        val at = p.getLong("openAt", 0)
+        if (at > 0 && System.currentTimeMillis() - at < 3 * 3600_000L) { vm.wellsFrom = p.getString("from", null) ?: "newborough"; vm.screen = Screen.WELLS }
     }
 
     /** The morning briefing notification was tapped: read it out. */
