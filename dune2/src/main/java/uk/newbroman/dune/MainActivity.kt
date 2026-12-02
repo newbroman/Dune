@@ -233,7 +233,9 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onStart() { super.onStart(); runCatching { widgetHost.startListening() } }
-    override fun onStop() { super.onStop(); runCatching { widgetHost.stopListening() }; rememberLogger() }
+    /** Dune has been out of sight (another app was in front) since it was last shown. */
+    private var wasAway = false
+    override fun onStop() { super.onStop(); runCatching { widgetHost.stopListening() }; rememberLogger(); wasAway = true }
 
     companion object { private const val REQ_CONFIGURE = 9001 }
 
@@ -327,7 +329,9 @@ class MainActivity : ComponentActivity() {
         else {
             // Coming back to Dune from another app (Home pressed while away) with the well logger open: a round of
             // readings is under way, so go back to it. Home pressed while looking at the logger still goes home.
-            val returning = !lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)
+            // (Android always pauses an activity before handing it a new intent, so "paused" can't tell the two apart:
+            // only whether Dune was out of sight – stopped – since it was last shown.)
+            val returning = wasAway
             if (returning && vm.screen == Screen.WELLS && intent.getStringExtra("hub") == null) return
             vm.goHome(); intent.getStringExtra("hub")?.let { intent.removeExtra("hub"); vm.jumpHub = it }
         }
@@ -374,6 +378,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        wasAway = false
         LeaveNow.remember(this)   // where the phone is, for leave-now checks made while Dune is in the background
         vm.onResume()
         vm.media.listen()   // notification access may have just been granted
