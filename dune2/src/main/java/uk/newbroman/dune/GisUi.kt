@@ -208,7 +208,8 @@ fun WellsFull(vm: LauncherVM) {
         Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("← back", color = Dim, fontSize = 14.sp, modifier = Modifier.combinedClickable { vm.back() }.padding(10.dp))
             Text("Well logger", color = Fg, fontSize = 15.sp, modifier = Modifier.weight(1f))
-            Text("↻", color = Dim, fontSize = 16.sp, modifier = Modifier.combinedClickable { act.wells().view.reload() }.padding(10.dp))
+            // ↻ fetches the logger afresh (the web cache only – its saved readings are untouched), so an update arrives at once
+            Text("↻", color = Dim, fontSize = 16.sp, modifier = Modifier.combinedClickable { act.wells().view.apply { clearCache(true); reload() } }.padding(10.dp))
         }
         AndroidView(factory = { act.wells().detached() }, modifier = Modifier.fillMaxSize())
     }
