@@ -290,7 +290,33 @@ object Tuya {
             for (i in 0 until a.length()) out += plug(a.getJSONObject(i))
             key = r.optString("last_row_key").takeIf { r.optBoolean("has_more") && it.isNotBlank() }
         } while (key != null)
-        return out
+        return confirmOnline(ctx, out)
+    }
+
+    /**
+     * The device list's "online" can be stale: on 3 Dec 2026 it said every device in two houses was offline while Smart
+     * Life showed them all online. So a device the list calls offline is asked about again through the device-info
+     * service (is_online, up to 20 at a time); if that answers, its word stands. If it can't be reached, the list's does.
+     */
+    private fun confirmOnline(ctx: Context, l: List<Plug>): List<Plug> {
+        val doubt = l.filter { it.error == "offline" }.map { it.ip.removePrefix("tuya:") }
+        if (doubt.isEmpty()) return l
+        val live = HashMap<String, Boolean>()
+        doubt.chunked(20).forEach { ids ->
+            runCatching {
+                val a = call(ctx, "GET", "/v2.0/cloud/thing/batch?device_ids=" + ids.joinToString(",")).optJSONArray("result") ?: JSONArray()
+                for (i in 0 until a.length()) a.getJSONObject(i).let { d -> if (d.has("is_online")) live[d.getString("id")] = d.getBoolean("is_online") }
+            }.onFailure { e ->
+                // the batch service isn't on every project: ask one at a time instead
+                if (live.isEmpty()) ids.forEach { id -> runCatching { call(ctx, "GET", "/v1.0/devices/$id").optJSONObject("result")?.let { d -> if (d.has("online")) live[id] = d.getBoolean("online") } } }
+                android.util.Log.w("Dune", "Tuya online check: ${e.message}")
+            }
+        }
+        return l.map { p ->
+            if (live[p.ip.removePrefix("tuya:")] == true && p.error == "offline")
+                p.copy(error = if (p.on == null && p.readings == null) "nothing to show yet – see the note below" else null)
+            else p
+        }
     }
     private val SWITCH = listOf("switch_led", "switch_1", "switch", "switch_on")
     private fun plug(d: JSONObject): Plug {
