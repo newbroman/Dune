@@ -13,6 +13,7 @@ EXTRA = {
     'CoinbaseSettings': 'Coinbase key, crypto, holdings, portfolio',
     'WakeWordSettings': 'OK Computer, wake word, voice, microphone',
     'CarPicker': 'Car, Bluetooth, head unit',
+    'PhoneCareSettings': 'Back up and tidy this phone, Back up only (no tidy), phone backup, Google Drive, storage, _to_delete, clean up, maintenance',
 }
 out, sec = [], None
 for line in body.splitlines():

@@ -868,6 +868,9 @@ fun SettingsScreen(vm: LauncherVM) {
         section("Backup")
         item { BackupSettings(act as MainActivity) }
 
+        section("Phone care")
+        item { PhoneCareSettings(vm, act as MainActivity) }
+
         section("Coinbase")
         item { CoinbaseSettings(vm) }
         // Holdings live here now, not on Home; fetched when you open this part of Settings.
@@ -1445,6 +1448,36 @@ private class Counting(private val d: androidx.compose.foundation.lazy.LazyListS
     override fun items(count: Int, key: ((Int) -> Any)?, contentType: (Int) -> Any?, itemContent: @Composable androidx.compose.foundation.lazy.LazyItemScope.(Int) -> Unit) { n += count; d.items(count, key, contentType, itemContent) }
     /** A section heading that the jump row and search can scroll to. */
     fun section(title: String) { heads[title] = n; item(key = "sec:$title") { Header(title) } }
+}
+
+/** Back this phone up to Drive through the L14 and set junk aside – see [PhoneCare]. */
+@Composable
+private fun PhoneCareSettings(vm: LauncherVM, act: MainActivity) {
+    val scope = rememberCoroutineScope()
+    var msg by remember { mutableStateOf<String?>(null) }
+    val last = PhoneCare.lastBackup(vm.l14Status, android.os.Build.MODEL)
+    Note("Backs this phone up to Google Drive (99 Backups/phones) through the L14: photos, videos, downloads, documents, recordings, " +
+        "WhatsApp media, Termux's home, and a fresh Dune backup for tracks, map layers and settings. Then it moves old installers, duplicate " +
+        "and stale downloads into the _to_delete folder on the phone. Nothing is deleted: look through that folder and delete it yourself. " +
+        "Needs Tailscale on and Termux set up for the L14. The first backup is quicker by USB: on the L14, run phone-care.")
+    PhoneCare.storageLine()?.let { Note("This phone: $it") }
+    Note(when {
+        last != null -> (if (last.isProblem) "⚠ " else "✓ ") + last.detail
+        vm.l14Status != null -> "The L14 hasn't backed this phone up yet."
+        else -> "Last backup: shown here once the L14's status arrives (Settings › L14 › status token)."
+    })
+    fun go(tidy: Boolean) {
+        msg = "Saving Dune's own backup…"
+        scope.launch {
+            runCatching { Backup.export(act, null, auto = true) }
+                .onSuccess { (_, s) -> msg = "Dune backup saved ($s). Termux is doing the rest – its last lines say how it went." }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; msg = "Dune's own backup didn't save (${it.message}); backing up the rest." }
+            PhoneCare.run(act, tidy)
+        }
+    }
+    LinkRow("Back up and tidy this phone") { go(true) }
+    LinkRow("Back up only (no tidy)") { go(false) }
+    msg?.let { Note(it) }
 }
 
 /** Save everything to a file in Downloads/Dune, or put it back from one (e.g. after a reinstall or a new phone). */

@@ -88,9 +88,10 @@ object Backup {
     }
 
     /** Writes the backup; returns where it went and a one-line summary. */
-    suspend fun export(ctx: Context, password: String?): Pair<Uri, String> = withContext(Dispatchers.IO) {
+    suspend fun export(ctx: Context, password: String?, auto: Boolean = false): Pair<Uri, String> = withContext(Dispatchers.IO) {
         var files = 0; var secrets = 0; val skipped = ArrayList<String>()
-        val name = "Dune-backup-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK).format(java.util.Date()) + ".zip"
+        // Phone care's own backups are "Dune-auto-…": its tidy keeps the newest three of those and never touches a "Dune-backup-…" made by hand.
+        val name = (if (auto) "Dune-auto-" else "Dune-backup-") + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK).format(java.util.Date()) + ".zip"
         val (u, os) = newDownload(ctx, name)
         ZipOutputStream(os.buffered()).use { z ->
             fun put(n: String, bytes: ByteArray) { z.putNextEntry(ZipEntry(n)); z.write(bytes); z.closeEntry() }
