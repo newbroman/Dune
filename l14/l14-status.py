@@ -154,6 +154,29 @@ def check_backups(c):
             c.add(g, f"{u}.timer", FAIL, f"timer not enabled ({out or 'unknown'})")
 
 
+def check_phones(c):
+    """Each phone's last phone-care run (l14/phone-care.py keeps one small JSON per phone)."""
+    d = os.path.join(os.environ.get("XDG_STATE_HOME") or os.path.join(HOME, ".local", "state"), "phone-care")
+    now = time.time()
+    for f in sorted(glob.glob(os.path.join(d, "*.json"))):
+        try:
+            with open(f) as fh:
+                s = json.load(fh)
+        except Exception:
+            continue
+        days = (now - s.get("when", 0)) / 86400
+        gb = s.get("bytes", 0) / (1 << 30)
+        bits = [f"backed up {ago(s.get('when', 0))}", f"{s.get('files', 0)} files, {gb:.1f} GB on Drive"]
+        if s.get("free") is not None and s.get("total"):
+            bits.append(f"phone {s['free'] / (1 << 30):.0f} GB free")
+        if s.get("missing"):
+            bits.append(f"{s['missing']} files not copied")
+        if s.get("moved"):
+            bits.append(f"{s['moved']} set aside in _to_delete")
+        level = FAIL if not s.get("ok") else WARN if days > 8 else OK
+        c.add("Phones", s.get("name", os.path.basename(f)[:-5]), level, " · ".join(bits))
+
+
 # ------------------------------------------------------------------------------ services
 def check_services(c):
     g = "Services"
@@ -404,7 +427,7 @@ def check_tasks(c):
 
 def run_checks():
     c = Checks()
-    for fn in (check_backups, check_services, check_machine, check_nrg, check_tasks, check_health_report):
+    for fn in (check_backups, check_phones, check_services, check_machine, check_nrg, check_tasks, check_health_report):
         try:
             fn(c)
         except Exception as e:  # one broken check must not hide the others

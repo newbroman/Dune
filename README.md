@@ -126,6 +126,29 @@ Tailscale address (100.x.y.z) as its address in Dune; no router ports are opened
 only localhost, home-network and Tailscale addresses, and only with the right token. Run
 `l14-status.py` on the L14 to see the same checks in the terminal.
 
+### Phone care: back up and tidy the phones
+`l14/phone-care.py` (installed as `~/bin/phone-care` by the same `install.sh`) backs up every phone that runs
+Dune 2 to Google Drive – `99 Backups/phones/<phone>/` on the rclone remote mounted at `~/Drive` – and then tidies it.
+Photos, videos, downloads, documents, recordings, QField projects and WhatsApp media are copied, new and changed
+files only; nothing is ever removed from the backup.
+```
+phone-care              # phones plugged in by USB (USB debugging on): back up, then tidy
+phone-care --dry-run    # say what would happen; change nothing
+phone-care status       # when each phone was last backed up
+phone-care undo         # put everything in the phone's _to_delete folder back
+```
+Without a cable, *Settings › Phone care › Back up and tidy this phone* in Dune saves a Dune backup (tracks, map
+layers and settings live inside the app), then runs `l14/termux/phone-care` in Termux: it sends what the backup
+lacks to the L14 by rsync over ssh, a batch at a time, and the L14 passes it on to Drive. Termux's home goes too,
+without its ssh keys. The first backup of a phone is much quicker by USB.
+
+Tidying only ever **moves** files, into `_to_delete/<date>/` on the phone, and only once the backup holds a copy of
+the same size: installers older than 14 days, `name (1).ext` copies of a file beside them, unfinished downloads,
+downloads untouched for 180 days, and Dune's automatic backup zips beyond the newest three. Photos, videos and
+recordings are never touched. Look through `_to_delete` and delete it yourself. Logs go to `~/logs/YYYY-MM/`;
+the L14 panel in Dune shows each phone's last backup. Needs `adb`, `rclone` and `rsync` on the L14.
+Tests: `python3 l14/test_phone_care.py` (a pretend phone, the real rclone and rsync).
+
 ## Building
 `./gradlew assembleRelease` (JDK 17+, Android SDK 35). Every push to `main` builds the APK on
 GitHub (Actions › latest run › *Dune-apk*); pushing a tag such as `v1.4` also publishes it as a
