@@ -7,6 +7,8 @@
   phone-care --serial S      only this phone (see: adb devices)
   phone-care status          when each phone was last backed up
   phone-care undo            put everything in the phone's _to_delete folder back where it came from
+  phone-care authorise       let a plugged-in phone's Termux log into the L14 (adds its public ssh key, after asking)
+  phone-care --push-vault    also put the vault on the phone even though the phone's copy was changed there
   phone-care need NAME       } the Termux half (l14/termux/phone-care) calls these over ssh,
   phone-care upload NAME     } so a phone can be backed up over Tailscale with no cable
   phone-care ingest NAME     }
@@ -26,10 +28,21 @@ holds a copy of the same size. Photos, videos and recordings are never touched. 
   * Dune's automatic backup zips (Dune-auto-*.zip) beyond the newest three
 Look through _to_delete on the phone and delete it there when you're happy, or run: phone-care undo
 
+Keys (each run, USB or Tailscale):
+  * Vault: with "vault" set in the settings, the KeePass vault on Drive is copied to Documents/Vault on the phone
+    whenever Drive's copy has changed. A copy that was changed ON the phone is never overwritten: it is in the
+    backup, so merge it in KeePassXC (Database > Merge from database), then run phone-care --push-vault.
+  * Dune's saved keys: Dune's Phone care can save them as Download/Dune/Dune-keys-<time>.zip, sealed with your
+    backup password. The newest one from another phone is put in this phone's Download/Dune as
+    Dune-keys-from-<phone>-<time>.zip; Dune > Settings > Phone care > "Take saved keys from a file" reads it.
+  * ssh: private keys never leave a phone. Termux leaves its PUBLIC key in Download/Dune/termux-<phone>.pub and
+    `phone-care authorise` adds it to ~/.ssh/authorized_keys once you say yes to its fingerprint.
+
 Where things go on the L14: the log in ~/logs/YYYY-MM/, the last result per phone in
 ~/.local/state/phone-care/ (l14-status shows it to Dune), work files in ~/.cache/phone-care/ (emptied as it goes).
 Settings (all optional), ~/.config/phone-care/config.json:
-  {"dest": "gdrive:99 Backups/phones", "stale_days": 180, "apk_days": 14, "keep_auto_backups": 3, "folders": [...]}
+  {"dest": "gdrive:99 Backups/phones", "vault": "<folder on Drive>/<name>.kdbx", "stale_days": 180, "apk_days": 14,
+   "keep_auto_backups": 3, "folders": [...]}
 Without "dest" it uses the rclone remote mounted at ~/Drive. Needs adb and rclone. Holds no secrets.
 """
 import datetime as dt
@@ -57,7 +70,9 @@ FOLDERS = [
     "QField", "Android/data/ch.opengis.qfield/files",
     "Android/media/com.whatsapp/WhatsApp/Media",
 ]
-DEFAULTS = {"dest": "", "stale_days": 180, "apk_days": 14, "partial_days": 7, "keep_auto_backups": 3, "folders": FOLDERS}
+VAULT_DIR = "Documents/Vault"
+KEYS_DIR = "Download/Dune"
+DEFAULTS = {"dest": "", "vault": "", "stale_days": 180, "apk_days": 14, "partial_days": 7, "keep_auto_backups": 3, "folders": FOLDERS}
 
 
 # ------------------------------------------------------------------------------ pure logic (unit-tested)
@@ -122,6 +137,11 @@ def tidy_plan(manifest, dest, now, cfg=None):
                    key=lambda p: (manifest[p][1], p), reverse=True)
     for p in autos[max(0, int(c["keep_auto_backups"])):]:
         add(p, "older automatic Dune backup")
+    for pattern, keep, why in ((r"Dune-keys-\d{8}-\d{4}\.zip", 2, "older saved-keys file"),
+                               (r"Dune-keys-from-[^/]*\.zip", 1, "older saved-keys file from another phone")):
+        found = sorted((p for p in manifest if re.fullmatch(KEYS_DIR + "/" + pattern, p)), key=lambda p: (manifest[p][1], p), reverse=True)
+        for p in found[keep:]:
+            add(p, why)
     for p, (size, mtime) in sorted(manifest.items()):
         top = p.split("/", 1)[0]
         age = (now - mtime) / day
@@ -144,6 +164,76 @@ def tidy_plan(manifest, dest, now, cfg=None):
     return sorted(plan.items())
 
 
+def rfc3339(text):
+    """rclone's ModTime ("2026-12-01T10:00:00.123456789Z") as seconds since 1970; 0 if unreadable."""
+    m = re.fullmatch(r"(\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d)(\.\d+)?(Z|[+-]\d\d:\d\d)?", text or "")
+    if not m:
+        return 0
+    zone = "+00:00" if m.group(3) in (None, "Z") else m.group(3)
+    return int(dt.datetime.fromisoformat(m.group(1) + zone).timestamp())
+
+
+def vault_action(phone, drive, last, force=False):
+    """What to do about the vault copy on a phone: "push", "same", "phone-changed" or "none".
+    phone: (size, mtime) of the phone's copy or None; drive: (size, mtime) of Drive's or None;
+    last: what was recorded at the last push {"size", "mtime", "at"} or None."""
+    if drive is None:
+        return "none"
+    if phone is None or force:
+        return "push"
+    if not last:
+        return "same" if phone[0] == drive[0] else "phone-changed"
+    # a push leaves the phone's copy dated either as Drive's or as the moment of the push, never later
+    if phone[0] != last.get("size") or phone[1] > last.get("at", 0) + 300:
+        return "phone-changed"
+    return "same" if (drive[0], drive[1]) == (last.get("size"), last.get("mtime")) else "push"
+
+
+_KEYS = re.compile(r"([^/]+)/" + re.escape(KEYS_DIR) + r"/Dune-keys-(\d{8}-\d{4})\.zip")
+
+
+def keys_to_deliver(everything, name, manifest):
+    """The newest saved-keys file another phone has put in the backup, if this phone hasn't had it and has
+    nothing newer of its own: (path under the backup root, path on this phone), else None."""
+    best = None
+    for path in everything:
+        m = _KEYS.fullmatch(path)
+        if m and m.group(1) != name and (best is None or m.group(2) > best[1]):
+            best = (path, m.group(2), m.group(1))
+    if not best:
+        return None
+    target = f"{KEYS_DIR}/Dune-keys-from-{best[2]}-{best[1]}.zip"
+    if target in manifest:
+        return None
+    for p in manifest:
+        own = re.fullmatch(KEYS_DIR + r"/Dune-keys-(?:from-[^/]*-)?(\d{8}-\d{4})\.zip", p)
+        if own and own.group(1) >= best[1]:
+            return None
+    return best[0], target
+
+
+_PUB = re.compile(r"(ssh-ed25519|ssh-rsa|ecdsa-sha2-nistp\d+|sk-ssh-ed25519@openssh\.com|sk-ecdsa-sha2-nistp256@openssh\.com) ([A-Za-z0-9+/]{40,}={0,3})(?: .*)?")
+
+
+def parse_pubkeys(text):
+    """[(type, blob)] for each well-formed public key line; anything else (options, comments, junk) is ignored."""
+    out = []
+    for line in text.splitlines():
+        m = _PUB.fullmatch(line.strip())
+        if m and (m.group(1), m.group(2)) not in out:
+            out.append((m.group(1), m.group(2)))
+    return out
+
+
+def new_keys(offered, authorized_text):
+    """Those of [offered] that authorized_keys doesn't already hold."""
+    have = set()
+    for line in authorized_text.splitlines():
+        for m in _PUB.finditer(line):
+            have.add((m.group(1), m.group(2)))
+    return [k for k in offered if k not in have]
+
+
 def human(n):
     n = float(n)
     for unit in ("B", "KB", "MB", "GB"):
@@ -152,7 +242,7 @@ def human(n):
         n /= 1024
 
 
-def report(manifest, plan, missing, free=None, total=None, trash=None):
+def report(manifest, plan, missing, free=None, total=None, trash=None, notes=()):
     """The plain-text summary printed at the end of a run."""
     lines = []
     tops = {}
@@ -180,6 +270,7 @@ def report(manifest, plan, missing, free=None, total=None, trash=None):
     if missing:
         lines.append(f"NOT in the backup yet ({len(missing)}):")
         lines += [f"  {p}" for p in missing[:20]]
+    lines += list(notes)
     return "\n".join(lines)
 
 
@@ -246,16 +337,91 @@ def config():
     return c
 
 
+def drive_root():
+    """The rclone remote mounted at ~/Drive, ending ":" or "/" ("gdrive:"), or None."""
+    rc, out = run(["findmnt", "-n", "-o", "SOURCE,FSTYPE", "--target", os.path.join(HOME, "Drive")])
+    parts = out.split()
+    if rc == 0 and len(parts) >= 2 and parts[-1] == "fuse.rclone" and ":" in out:
+        src = out.rsplit(None, 1)[0].strip()
+        return src if src.endswith(":") else src.rstrip("/") + "/"
+    return None
+
+
+def vault_remote(c):
+    """The vault as an rclone path, or None if no vault is set (or Drive can't be found for a relative one)."""
+    v = c.get("vault") or ""
+    if not v:
+        return None
+    if ":" in v or v.startswith("/"):
+        return v
+    root = drive_root()
+    return root + v if root else None
+
+
+def vault_on_drive(c, log):
+    """(rclone path, (size, mtime)) of the vault, or (None, None)."""
+    remote = vault_remote(c)
+    if not remote:
+        return None, None
+    rc, out = run(["rclone", "lsjson", remote], log, timeout=300)
+    try:
+        e = json.loads(out)[0] if rc == 0 else None
+    except Exception:
+        e = None
+    if not e or e.get("IsDir"):
+        log(f"Vault: couldn't find {remote} – check \"vault\" in {CONFIG}")
+        return None, None
+    return remote, (e.get("Size", -1), rfc3339(e.get("ModTime", "")))
+
+
+def load_state(name):
+    try:
+        with open(os.path.join(STATE, name + ".json")) as f:
+            return json.load(f)
+    except Exception:
+        return {}
+
+
+def stage_deliveries(name, manifest, c, dest_root, log, force_vault, into):
+    """Fetch what should be put ON the phone into the folder [into], laid out as on the phone.
+    Returns (paths to put on the phone, notes for the report, what to record about the vault)."""
+    notes, paths, vault_rec = [], [], None
+    remote, drive = vault_on_drive(c, log)
+    if remote:
+        rel = f"{VAULT_DIR}/{remote.replace(':', '/').rsplit('/', 1)[-1]}"
+        last = load_state(name).get("vault")
+        act = vault_action(manifest.get(rel), drive, last, force_vault)
+        if act == "push":
+            if run(["rclone", "copyto", remote, os.path.join(into, rel)], log, timeout=600)[0] == 0:
+                paths.append(rel)
+                vault_rec = {"size": drive[0], "mtime": drive[1], "at": int(time.time())}
+                notes.append(f"Vault: the newest copy from Drive is now on the phone at {rel}")
+            else:
+                notes.append("Vault: couldn't fetch it from Drive")
+        elif act == "phone-changed":
+            vault_rec = last
+            notes.append(f"Vault: the copy on this phone was changed on the phone, so it was NOT overwritten. It is in the backup at "
+                         f"{dest_root}/{name}/{rel} – in KeePassXC: Database > Merge from database, then run: phone-care --push-vault")
+        else:
+            vault_rec = last or {"size": drive[0], "mtime": drive[1], "at": int(time.time())}
+            notes.append("Vault: the phone's copy is up to date")
+    rc, out = run(["rclone", "lsf", "-R", "--files-only", "--include", f"/*/{KEYS_DIR}/Dune-keys-*.zip", dest_root], timeout=600)
+    pick = keys_to_deliver(out.splitlines(), name, manifest) if rc == 0 else None
+    if pick:
+        if run(["rclone", "copyto", f"{dest_root}/{pick[0]}", os.path.join(into, pick[1])], log, timeout=300)[0] == 0:
+            paths.append(pick[1])
+            notes.append(f"Dune keys: a newer saved-keys file from {pick[0].split('/')[0]} is now on this phone: {pick[1]} – "
+                         "in Dune: Settings > Phone care > Take saved keys from a file")
+    return paths, notes, vault_rec
+
+
 def find_dest(c):
     """The rclone destination for phone backups: the config's, else the remote mounted at ~/Drive."""
     if c["dest"]:
         return c["dest"].rstrip("/")
-    drive = os.path.join(HOME, "Drive")
-    rc, out = run(["findmnt", "-n", "-o", "SOURCE,FSTYPE", "--target", drive])
-    parts = out.split()
-    if rc == 0 and len(parts) >= 2 and parts[-1] == "fuse.rclone" and ":" in out:
-        src = out.rsplit(None, 1)[0].strip()
-        return (src if src.endswith(":") else src.rstrip("/") + "/") + "99 Backups/phones"
+    root = drive_root()
+    if root:
+        return root + "99 Backups/phones"
     sys.exit("phone-care: Google Drive isn't mounted at ~/Drive, so I don't know where to put the backup.\n"
              f"Mount it, or set the destination in {CONFIG}:  {{\"dest\": \"<rclone remote>:99 Backups/phones\"}}")
 
@@ -344,6 +510,15 @@ class Phone:
         rc, _ = run(["adb", "-s", self.serial, "pull", "-a", f"{SDCARD}/{path}", to], self.log, timeout=7200)
         return rc == 0 and os.path.exists(to)
 
+    def push(self, local, path):
+        self.sh(f"mkdir -p {sq(SDCARD + '/' + os.path.dirname(path))}")
+        rc, _ = run(["adb", "-s", self.serial, "push", local, f"{SDCARD}/{path}"], self.log, timeout=1800)
+        return rc == 0
+
+    def pubkeys(self):
+        rc, out = self.sh(f"cat {SDCARD}/{KEYS_DIR}/termux-*.pub 2>/dev/null; true")
+        return parse_pubkeys(out)
+
     def move_aside(self, paths, stamp):
         """Move [paths] into _to_delete/<stamp>/ keeping their folders; returns the ones that moved."""
         if not paths:
@@ -400,7 +575,56 @@ def phones(only=None):
     return out, notes
 
 
-def care_usb(serial, model, name, c, dest_root, tidy, dry):
+def authorized_path():
+    return os.path.join(HOME, ".ssh", "authorized_keys")
+
+
+def authorized_text():
+    try:
+        with open(authorized_path()) as f:
+            return f.read()
+    except FileNotFoundError:
+        return ""
+
+
+def fingerprint(key):
+    rc, out = run(["ssh-keygen", "-lf", "-"], stdin=f"{key[0]} {key[1]}\n".encode())
+    return out.split()[1] if rc == 0 and len(out.split()) > 1 else key[1][:24] + "…"
+
+
+def authorise(found, yes):
+    """Add each plugged-in phone's Termux public key to authorized_keys, asking first."""
+    for serial, model, name in found:
+        log = Log(name)
+        offered = Phone(serial, log).pubkeys()
+        if not offered:
+            log(f"{model}: no public key found in {KEYS_DIR}. In Termux on the phone run  phone-care  (or Dune > L14 > set up Termux) once, then try again.")
+            continue
+        fresh = new_keys(offered, authorized_text())
+        if not fresh:
+            log(f"{model}: its Termux key is already allowed on the L14.")
+            continue
+        for key in fresh:
+            log(f"{model}: Termux public key {key[0]} {fingerprint(key)}")
+            log("  (compare with the phone: in Termux,  ssh-keygen -lf ~/.ssh/id_ed25519.pub)")
+            if not yes:
+                try:
+                    answer = input("  Let this key log into the L14? [y/N] ").strip().lower()
+                except EOFError:
+                    answer = ""
+                if answer not in ("y", "yes"):
+                    log("  not added")
+                    continue
+            os.makedirs(os.path.dirname(authorized_path()), mode=0o700, exist_ok=True)
+            text = authorized_text()
+            with open(authorized_path(), "a") as f:
+                f.write(("" if not text or text.endswith("\n") else "\n") + f"{key[0]} {key[1]} termux-{name}\n")
+            os.chmod(authorized_path(), 0o600)
+            log(f"  added as termux-{name}. On the phone, Dune > L14 > Connect should now log in.")
+    return 0
+
+
+def care_usb(serial, model, name, c, dest_root, tidy, dry, force_vault=False):
     log = Log(name)
     dest = f"{dest_root}/{name}"
     log(f"== {model} ({name}) → {dest}" + ("   [dry run: nothing is changed]" if dry else ""))
@@ -447,11 +671,24 @@ def care_usb(serial, model, name, c, dest_root, tidy, dry):
         log.fh.write(f"    set aside: {p} – {why}\n")
     free, total = ph.space()
     trash = {p: v for p, v in ph.manifest([TRASH]).items() if not p.endswith("/.nomedia")}
-    log(report(manifest, plan, missing, free, total, (len(trash), sum(s for s, _ in trash.values())) if trash else None))
+    notes, vault_rec = [], load_state(name).get("vault")
+    if not dry:
+        out = os.path.join(CACHE, "outbox", name)
+        shutil.rmtree(out, ignore_errors=True)
+        paths, notes, vault_rec = stage_deliveries(name, manifest, c, dest_root, log, force_vault, out)
+        for rel in paths:
+            if not ph.push(os.path.join(out, rel), rel):
+                notes.append(f"Couldn't put {rel} on the phone")
+                if rel.startswith(VAULT_DIR):
+                    vault_rec = load_state(name).get("vault")
+        shutil.rmtree(out, ignore_errors=True)
+        if new_keys(ph.pubkeys(), authorized_text()):
+            notes.append("ssh: this phone's Termux key isn't allowed on the L14 yet. To allow it, run: phone-care authorise")
+    log(report(manifest, plan, missing, free, total, (len(trash), sum(s for s, _ in trash.values())) if trash else None, notes))
     ok = not missing and not failed
     gone = set(missing)
     if not dry:
-        save_state(name, {"name": name, "model": model, "when": int(time.time()), "via": "usb", "ok": ok,
+        save_state(name, {"name": name, "model": model, "when": int(time.time()), "via": "usb", "ok": ok, "vault": vault_rec,
                           "files": len(manifest) - len(missing), "bytes": sum(s for p, (s, _) in manifest.items() if p not in gone),
                           "copied": len(todo) - len(missing), "missing": len(missing), "moved": len(moved),
                           "free": free, "total": total, "log": log.path})
@@ -513,11 +750,50 @@ def cmd_ingest(name, c, tidy, free, total):
     ok = not missing
     gone = set(missing)
     save_state(name, {"name": name, "model": name.replace("_", " "), "when": int(time.time()), "via": "tailscale", "ok": ok,
+                      "vault": load_state(name).get("vault"),
                       "files": len(manifest) - len(missing), "bytes": sum(s for p, (s, _) in manifest.items() if p not in gone),
                       "missing": len(missing), "moved": len(plan), "free": free, "total": total, "log": log.path})
     log(("OK" if ok else "FINISHED WITH PROBLEMS") + f" – log on the L14: {log.path}")
     sys.stdout.buffer.write("".join(p + "\n" for p, _ in plan).encode("utf-8", "surrogateescape"))
     return 0 if ok else 1
+
+
+def cmd_outbox(name, c, force_vault):
+    """Stage what should go ON the phone (vault, another phone's saved keys); stdout: the folder to fetch, if any."""
+    log = Log(name, quiet=True)
+    try:
+        with open(os.path.join(CACHE, f"manifest-{name}.txt"), encoding="utf-8", errors="surrogateescape") as f:
+            manifest = parse_manifest(f.read())
+    except FileNotFoundError:
+        return 1
+    out = os.path.join(CACHE, "outbox", name)
+    shutil.rmtree(out, ignore_errors=True)
+    paths, notes, vault_rec = stage_deliveries(name, manifest, c, find_dest(c), log, force_vault, out)
+    for n in notes:
+        log(n)
+    with open(os.path.join(CACHE, f"outbox-{name}.json"), "w") as f:
+        json.dump({"vault": vault_rec, "sent_vault": any(p.startswith(VAULT_DIR) for p in paths)}, f)
+    if paths:
+        print(out + "/")
+    return 0
+
+
+def cmd_delivered(name, ok):
+    """The phone has fetched its outbox (or failed to): record the vault push and clear up."""
+    shutil.rmtree(os.path.join(CACHE, "outbox", name), ignore_errors=True)
+    note = os.path.join(CACHE, f"outbox-{name}.json")
+    try:
+        with open(note) as f:
+            rec = json.load(f)
+        os.remove(note)
+    except Exception:
+        return 0
+    if ok or not rec.get("sent_vault"):
+        st = load_state(name)
+        if st:
+            st["vault"] = rec.get("vault")
+            save_state(name, st)
+    return 0
 
 
 # ------------------------------------------------------------------------------ main
@@ -551,6 +827,12 @@ def main(argv):
         os.makedirs(inbox(safe_name(args[1])), exist_ok=True)
         print(inbox(safe_name(args[1])))
         return 0
+    if cmd in ("outbox", "delivered"):
+        if len(args) < 2:
+            sys.exit(f"phone-care {cmd}: which phone?")
+        if cmd == "outbox":
+            return cmd_outbox(safe_name(args[1]), c, "--push-vault" in flags)
+        return cmd_delivered(safe_name(args[1]), "--failed" not in flags)
     if cmd in ("need", "upload", "ingest"):
         if len(args) < 2:
             sys.exit(f"phone-care {cmd}: which phone?")
@@ -575,12 +857,14 @@ def main(argv):
             kept = [l for l in lines if l.startswith("kept/")]
             log(f"{model}: {len(back)} files put back" + (f"; {len(kept)} left in {TRASH} because a file of that name exists again" if kept else ""))
         return 0
+    if cmd in ("authorise", "authorize"):
+        return authorise(found, "--yes" in flags)
     if cmd != "run":
         sys.exit(f"phone-care: don't know '{cmd}' (try --help)")
     dest_root = find_dest(c)
     ok = True
     for s, model, name in found:
-        ok = care_usb(s, model, name, c, dest_root, "--no-tidy" not in flags, "--dry-run" in flags) and ok
+        ok = care_usb(s, model, name, c, dest_root, "--no-tidy" not in flags, "--dry-run" in flags, "--push-vault" in flags) and ok
     return 0 if ok else 1
 
 

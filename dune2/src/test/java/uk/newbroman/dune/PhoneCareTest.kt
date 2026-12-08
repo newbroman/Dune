@@ -47,6 +47,12 @@ class PhoneCareTest {
         assertNull(PhoneCare.lastBackup(null, "V31GT"))
     }
 
+    /** l14/phone-care.py finds another phone's keys by this exact shape (see _KEYS there). */
+    @Test fun keysFileNameIsTheShapeTheL14LooksFor() {
+        assertTrue(Regex("""Dune-keys-\d{8}-\d{4}\.zip""").matches(Backup.keysName(java.util.Date(0))))
+        assertTrue(Regex("""Dune-keys-\d{8}-\d{4}\.zip""").matches(Backup.keysName()))
+    }
+
     @Test fun storageLine() {
         val gb = 1024L * 1024 * 1024
         assertEquals("41 GB free of 512 GB (91% full)", PhoneCare.storageLine(41 * gb, 512 * gb))

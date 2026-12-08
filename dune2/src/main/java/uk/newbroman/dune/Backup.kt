@@ -87,6 +87,56 @@ object Backup {
         return androidx.core.content.FileProvider.getUriForFile(ctx, ctx.packageName + ".files", f) to f.outputStream()
     }
 
+    // ---- the saved keys on their own, for carrying them from one phone to another (see PhoneCare)
+    private fun savedKeys(ctx: Context): JSONObject = JSONObject().also { s ->
+        ctx.getSharedPreferences("dune-secure", 0).all.keys.forEach { k ->
+            if (k == "cb") Coinbase.load(ctx)?.let { s.put("cb", JSONObject().put("name", it.name).put("pem", it.pem)) }
+            else Secure.get(ctx, k)?.let { s.put(k, it) }
+        }
+    }
+    private fun storeKeys(ctx: Context, k: JSONObject) {
+        k.keys().forEach { name ->
+            if (name == "cb") k.getJSONObject("cb").let { Coinbase.save(ctx, Coinbase.ApiKey(it.getString("name"), it.getString("pem"))) }
+            else Secure.put(ctx, name, k.getString(name))
+        }
+    }
+    /** The "a key is saved" flags must match the keys actually on this phone. */
+    private fun syncKeyFlags(ctx: Context) {
+        val e = ctx.getSharedPreferences(PREFS, 0).edit()
+        Brain.PROVIDERS.forEach { pr -> e.putBoolean("aiHasKey_" + pr.id, Secure.get(ctx, "ai_" + pr.id) != null) }
+        e.commit()
+    }
+
+    /** "Dune-keys-20261208-1430.zip": phone-care on the L14 looks for exactly this shape (Dune-keys-<8 digits>-<4 digits>.zip). */
+    fun keysName(at: java.util.Date = java.util.Date()) = "Dune-keys-" + java.text.SimpleDateFormat("yyyyMMdd-HHmm", java.util.Locale.UK).format(at) + ".zip"
+
+    /** Writes only the saved keys, sealed with [password], to Downloads/Dune; returns where and a one-line summary. */
+    suspend fun exportKeys(ctx: Context, password: String): Pair<Uri, String> = withContext(Dispatchers.IO) {
+        require(password.isNotEmpty()) { "A password is needed to save the keys" }
+        val keys = savedKeys(ctx)
+        if (keys.length() == 0) throw IllegalStateException("This phone has no saved keys")
+        val name = keysName()
+        val (u, os) = newDownload(ctx, name)
+        ZipOutputStream(os.buffered()).use { z ->
+            z.putNextEntry(ZipEntry("keys.json")); z.write(JSONObject().put("version", 1).put("made", System.currentTimeMillis()).put("from", android.os.Build.MODEL).toString().toByteArray()); z.closeEntry()
+            z.putNextEntry(ZipEntry("keys.sealed")); z.write(seal(keys.toString().toByteArray(), password)); z.closeEntry()
+        }
+        u to "$name · ${keys.length()} saved keys (password-protected)"
+    }
+
+    /** Takes the saved keys out of a keys file or a full backup and saves them here. Settings and files are left alone. */
+    suspend fun takeKeys(ctx: Context, uri: Uri, password: String): String = withContext(Dispatchers.IO) {
+        var sealed: ByteArray? = null
+        ZipInputStream(ctx.contentResolver.openInputStream(uri) ?: throw IllegalStateException("Can't open that file")).use { z ->
+            generateSequence { z.nextEntry }.forEach { e -> if (e.name == "keys.sealed") sealed = z.readBytes() }
+        }
+        val blob = sealed ?: throw IllegalStateException("That file holds no saved keys")
+        val keys = runCatching { JSONObject(String(open(blob, password))) }.getOrElse { throw IllegalStateException("Wrong password for the saved keys") }
+        storeKeys(ctx, keys)
+        syncKeyFlags(ctx)
+        "Took ${keys.length()} saved keys"
+    }
+
     /** Writes the backup; returns where it went and a one-line summary. */
     suspend fun export(ctx: Context, password: String?, auto: Boolean = false): Pair<Uri, String> = withContext(Dispatchers.IO) {
         var files = 0; var secrets = 0; val skipped = ArrayList<String>()
@@ -98,11 +148,7 @@ object Backup {
             put("dune.json", JSONObject().put("version", 1).put("made", System.currentTimeMillis())
                 .put("prefs", prefsJson(ctx.getSharedPreferences(PREFS, 0).all)).toString(1).toByteArray())
             if (!password.isNullOrEmpty()) {
-                val s = JSONObject()
-                ctx.getSharedPreferences("dune-secure", 0).all.keys.forEach { k ->
-                    if (k == "cb") Coinbase.load(ctx)?.let { s.put("cb", JSONObject().put("name", it.name).put("pem", it.pem)) }
-                    else Secure.get(ctx, k)?.let { s.put(k, it) }
-                }
+                val s = savedKeys(ctx)
                 secrets = s.length()
                 put("keys.sealed", seal(s.toString().toByteArray(), password))
             }
@@ -156,16 +202,8 @@ object Backup {
                 f.parentFile?.mkdirs(); f.outputStream().use { z.copyTo(it) }; files++
             }
         }
-        keys?.let { k ->
-            k.keys().forEach { name ->
-                if (name == "cb") k.getJSONObject("cb").let { Coinbase.save(ctx, Coinbase.ApiKey(it.getString("name"), it.getString("pem"))) }
-                else Secure.put(ctx, name, k.getString(name))
-            }
-        }
-        // The "a key is saved" flags must match the keys actually on this phone, password or not.
-        val e = ctx.getSharedPreferences(PREFS, 0).edit()
-        Brain.PROVIDERS.forEach { pr -> e.putBoolean("aiHasKey_" + pr.id, Secure.get(ctx, "ai_" + pr.id) != null) }
-        e.commit()
+        keys?.let { storeKeys(ctx, it) }
+        syncKeyFlags(ctx)
         "Restored settings and $files files" + (keys?.let { ", ${it.length()} saved keys" } ?: if (sealed != null) " (keys skipped – no password)" else "")
     }
 }

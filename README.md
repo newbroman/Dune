@@ -136,6 +136,7 @@ phone-care              # phones plugged in by USB (USB debugging on): back up, 
 phone-care --dry-run    # say what would happen; change nothing
 phone-care status       # when each phone was last backed up
 phone-care undo         # put everything in the phone's _to_delete folder back
+phone-care authorise    # let a plugged-in phone's Termux log into the L14 (asks first)
 ```
 Without a cable, *Settings › Phone care › Back up and tidy this phone* in Dune saves a Dune backup (tracks, map
 layers and settings live inside the app), then runs `l14/termux/phone-care` in Termux: it sends what the backup
@@ -147,6 +148,19 @@ the same size: installers older than 14 days, `name (1).ext` copies of a file be
 downloads untouched for 180 days, and Dune's automatic backup zips beyond the newest three. Photos, videos and
 recordings are never touched. Look through `_to_delete` and delete it yourself. Logs go to `~/logs/YYYY-MM/`;
 the L14 panel in Dune shows each phone's last backup. Needs `adb`, `rclone` and `rsync` on the L14.
+
+Each run also keeps the phones' keys in step:
+- **Password vault:** with `"vault": "<folder on Drive>/<name>.kdbx"` in `~/.config/phone-care/config.json`, the newest
+  vault from Drive is copied to `Documents/Vault` on the phone. A copy that was changed on the phone is never
+  overwritten: it is in the backup, so merge it in KeePassXC (*Database › Merge from database*), then run
+  `phone-care --push-vault`.
+- **Dune's saved keys:** type your backup password in *Phone care* before backing up and Dune also writes
+  `Dune-keys-<time>.zip`, sealed with that password. The newest one reaches the other phones' `Download/Dune` on
+  their next run; there, *Phone care › Take saved keys from a file…* reads it. Settings and files are left alone.
+- **ssh:** private keys never leave a phone. Termux leaves its public key in `Download/Dune/termux-<phone>.pub`;
+  with the phone plugged in, `phone-care authorise` shows its fingerprint and, if you say yes, adds it to
+  `~/.ssh/authorized_keys`. That replaces switching password logins on for a minute when setting up a phone.
+
 Tests: `python3 l14/test_phone_care.py` (a pretend phone, the real rclone and rsync).
 
 ## Building

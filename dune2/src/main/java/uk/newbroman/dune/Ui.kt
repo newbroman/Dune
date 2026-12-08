@@ -1450,11 +1450,12 @@ private class Counting(private val d: androidx.compose.foundation.lazy.LazyListS
     fun section(title: String) { heads[title] = n; item(key = "sec:$title") { Header(title) } }
 }
 
-/** Back this phone up to Drive through the L14 and set junk aside – see [PhoneCare]. */
+/** Back this phone up to Drive through the L14, set junk aside, and carry keys between phones – see [PhoneCare]. */
 @Composable
 private fun PhoneCareSettings(vm: LauncherVM, act: MainActivity) {
     val scope = rememberCoroutineScope()
     var msg by remember { mutableStateOf<String?>(null) }
+    var pw by remember { mutableStateOf("") }
     val last = PhoneCare.lastBackup(vm.l14Status, android.os.Build.MODEL)
     Note("Backs this phone up to Google Drive (99 Backups/phones) through the L14: photos, videos, downloads, documents, recordings, " +
         "WhatsApp media, Termux's home, and a fresh Dune backup for tracks, map layers and settings. Then it moves old installers, duplicate " +
@@ -1466,17 +1467,46 @@ private fun PhoneCareSettings(vm: LauncherVM, act: MainActivity) {
         vm.l14Status != null -> "The L14 hasn't backed this phone up yet."
         else -> "Last backup: shown here once the L14's status arrives (Settings › L14 › status token)."
     })
+    Note("Keys: each run also brings the newest password vault from Drive to Documents/Vault, and the newest saved-keys file another phone has sent " +
+        "to Download/Dune. To send this phone's saved keys (AI, tado, TP-Link, Tuya, GitHub, L14, Coinbase), type your backup password before backing up; " +
+        "they go as a file sealed with that password. The password is not kept.")
+    androidx.compose.material3.OutlinedTextField(pw, { pw = it }, label = { Text("Backup password (only to send or take saved keys)") }, singleLine = true,
+        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(), modifier = Modifier.fillMaxWidth())
     fun go(tidy: Boolean) {
         msg = "Saving Dune's own backup…"
+        val password = pw
         scope.launch {
+            val notes = ArrayList<String>()
             runCatching { Backup.export(act, null, auto = true) }
-                .onSuccess { (_, s) -> msg = "Dune backup saved ($s). Termux is doing the rest – its last lines say how it went." }
-                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; msg = "Dune's own backup didn't save (${it.message}); backing up the rest." }
+                .onSuccess { (_, s) -> notes += "Dune backup saved ($s)." }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; notes += "Dune's own backup didn't save (${it.message})." }
+            if (password.isNotBlank()) runCatching { Backup.exportKeys(act, password) }
+                .onSuccess { (_, s) -> notes += "Saved keys sealed for the other phones ($s)." }
+                .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; notes += "The saved keys weren't sent (${it.message})." }
+            msg = notes.joinToString(" ") + " Termux is doing the rest – its last lines say how it went."
             PhoneCare.run(act, tidy)
         }
     }
     LinkRow("Back up and tidy this phone") { go(true) }
     LinkRow("Back up only (no tidy)") { go(false) }
+    LinkRow("Take saved keys from a file…") {
+        if (pw.isBlank()) { msg = "Type the backup password the keys were sealed with, then tap this again."; return@LinkRow }
+        val password = pw
+        act.pickFiles(multiple = false) { uris ->
+            val u = uris.firstOrNull() ?: return@pickFiles
+            msg = "Taking the keys…"
+            scope.launch {
+                runCatching { Backup.takeKeys(act, u, password) }
+                    .onSuccess { s ->
+                        act.toast("$s – restarting Dune")
+                        kotlinx.coroutines.delay(1200)
+                        act.startActivity(Intent.makeRestartActivityTask(android.content.ComponentName(act, MainActivity::class.java)))
+                        Runtime.getRuntime().exit(0)
+                    }
+                    .onFailure { if (it is kotlinx.coroutines.CancellationException) throw it; msg = it.message }
+            }
+        }
+    }
     msg?.let { Note(it) }
 }
 

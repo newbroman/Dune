@@ -92,6 +92,56 @@ class Rules(unittest.TestCase):
         m = {"Download/ancient.txt": (4, NOW - 300 * DAY)}
         self.assertEqual(self.plan(m, stale_days=0), {})
 
+    def test_tidy_saved_keys_files(self):
+        m = {f"Download/Dune/Dune-keys-2026120{i}-0900.zip": (9, NOW - (9 - i) * DAY) for i in range(1, 5)}
+        m.update({f"Download/Dune/Dune-keys-from-V31GT-2026120{i}-0900.zip": (9, NOW - (9 - i) * DAY) for i in range(1, 3)})
+        m["Download/Dune/termux-Armor_29_Ultra.pub"] = (90, NOW - 400 * DAY)
+        self.assertEqual(sorted(self.plan(m)), ["Download/Dune/Dune-keys-20261201-0900.zip", "Download/Dune/Dune-keys-20261202-0900.zip",
+                                                "Download/Dune/Dune-keys-from-V31GT-20261201-0900.zip"])
+
+    def test_rfc3339(self):
+        self.assertEqual(pc.rfc3339("1970-01-01T00:01:00Z"), 60)
+        self.assertEqual(pc.rfc3339("1970-01-01T01:01:00.123456789+01:00"), 60)
+        self.assertEqual(pc.rfc3339("nonsense"), 0)
+
+    def test_vault_action(self):
+        drive, last = (100, 5000), {"size": 100, "mtime": 5000, "at": 9000}
+        va = pc.vault_action
+        self.assertEqual(va(None, None, None), "none")
+        self.assertEqual(va(None, drive, None), "push")
+        self.assertEqual(va((100, 1), drive, None), "same")              # already there, same size: adopt it
+        self.assertEqual(va((90, 1), drive, None), "phone-changed")      # there before us and different: hands off
+        self.assertEqual(va((100, 5000), drive, last), "same")           # the push kept Drive's date
+        self.assertEqual(va((100, 9001), drive, last), "same")           # the push was dated as it happened
+        self.assertEqual(va((100, 9000), (120, 7000), last), "push")     # Drive moved on, phone untouched
+        self.assertEqual(va((100, 99999), drive, last), "phone-changed") # saved on the phone since
+        self.assertEqual(va((130, 9000), drive, last), "phone-changed")
+        self.assertEqual(va((130, 99999), (120, 7000), last), "phone-changed")   # both changed: never overwrite
+        self.assertEqual(va((130, 99999), (120, 7000), last, force=True), "push")
+
+    def test_keys_to_deliver(self):
+        everything = ["V31GT/Download/Dune/Dune-keys-20261207-1000.zip", "V31GT/Download/Dune/Dune-keys-20261101-1000.zip",
+                      "Armor_29_Ultra/Download/Dune/Dune-keys-20261208-1000.zip",
+                      "V31GT/Download/Dune/Dune-keys-from-Armor_29_Ultra-20261209-1000.zip", "V31GT/DCIM/x.jpg"]
+        k = pc.keys_to_deliver
+        self.assertEqual(k(everything, "Armor_27T", {}), ("Armor_29_Ultra/Download/Dune/Dune-keys-20261208-1000.zip",
+                                                         "Download/Dune/Dune-keys-from-Armor_29_Ultra-20261208-1000.zip"))
+        got = k(everything, "Armor_29_Ultra", {})
+        self.assertEqual(got, ("V31GT/Download/Dune/Dune-keys-20261207-1000.zip", "Download/Dune/Dune-keys-from-V31GT-20261207-1000.zip"))
+        self.assertIsNone(k(everything, "Armor_29_Ultra", {got[1]: (9, 0)}))                                   # already has it
+        self.assertIsNone(k(everything, "Armor_29_Ultra", {"Download/Dune/Dune-keys-20261208-1000.zip": (9, 0)}))  # its own are newer
+        self.assertIsNotNone(k(everything, "Armor_29_Ultra", {"Download/Dune/Dune-keys-20261201-1000.zip": (9, 0)}))
+        self.assertIsNone(k([], "x", {}))
+
+    def test_pubkeys(self):
+        a = "ssh-ed25519 " + "A" * 68
+        b = "ssh-rsa " + "B" * 372 + "=="
+        text = f"{a} u0_a123@localhost\n# note\ncommand=\"rm -rf /\" {a}\n{b}\nssh-ed25519 short\n\n{a} again\n"
+        keys = pc.parse_pubkeys(text)
+        self.assertEqual(keys, [("ssh-ed25519", "A" * 68), ("ssh-rsa", "B" * 372 + "==")])
+        self.assertEqual(pc.new_keys(keys, f"from=\"1.2.3.4\" {a} me\n"), [("ssh-rsa", "B" * 372 + "==")])
+        self.assertEqual(pc.new_keys(keys, ""), keys)
+
     def test_freshness(self):
         s = {"when": NOW - 2 * DAY, "ok": True, "files": 10, "bytes": 5 << 20, "free": 9 << 30, "total": 100 << 30, "moved": 3}
         level, detail = pc.freshness(s, NOW)
@@ -113,7 +163,7 @@ case "$1" in
     s=${1//\/sdcard/$R/sdcard}; s=${s//\/data\/local\/tmp/$R/tmp}
     sh -c "$s" ;;
   pull) shift; [ "$1" = -a ] && shift; cp -p "${1/\/sdcard/$R/sdcard}" "$2" ;;
-  push) cp "$2" "${3/\/data\/local\/tmp/$R/tmp}" ;;
+  push) d=${3/\/sdcard/$R/sdcard}; cp -p "$2" "${d/\/data\/local\/tmp/$R/tmp}" ;;
 esac
 '''
 
@@ -164,6 +214,21 @@ class WholeRun(unittest.TestCase):
         self.env = dict(os.environ, PATH=self.bin + os.pathsep + os.environ["PATH"], HOME=self.l14, FAKE_PHONE=os.path.join(self.t, "phone"),
                         FAKE_L14=self.l14, PHONE_CARE_DEST=self.drive, PHONE_CARE_LOGS=os.path.join(self.l14, "logs"),
                         XDG_CACHE_HOME="", XDG_STATE_HOME="", XDG_CONFIG_HOME="")
+        # the vault on "Drive", another phone's saved keys already in the backup, this phone's Termux public key
+        self.vault = os.path.join(self.t, "drive", "Vault", "vault.kdbx")
+        os.makedirs(os.path.dirname(self.vault))
+        with open(self.vault, "wb") as f:
+            f.write(b"vault-v1")
+        os.utime(self.vault, (now - 5 * DAY, now - 5 * DAY))
+        os.makedirs(os.path.join(self.l14, ".config", "phone-care"))
+        with open(os.path.join(self.l14, ".config", "phone-care", "config.json"), "w") as f:
+            json.dump({"vault": self.vault}, f)
+        other = os.path.join(self.drive, "V31GT", "Download", "Dune")
+        os.makedirs(other)
+        with open(os.path.join(other, "Dune-keys-20261207-1000.zip"), "wb") as f:
+            f.write(b"sealed")
+        self.keys_from = "Download/Dune/Dune-keys-from-V31GT-20261207-1000.zip"
+        self.pub = "ssh-ed25519 " + "A" * 68
         self.today = dt.date.today().isoformat()
         self.expect_moved = ["Download/old.apk", "Download/doc (1).pdf", "Download/ancient.txt",
                              "Download/Dune/Dune-auto-20261201-0900.zip", "Download/Dune/Dune-auto-20261202-0900.zip"]
@@ -173,6 +238,10 @@ class WholeRun(unittest.TestCase):
 
     def l14_run(self, *args):
         return subprocess.run([sys.executable, SCRIPT, *args], env=self.env, capture_output=True, text=True)
+
+    def phone_vault(self):
+        with open(os.path.join(self.sd, "Documents/Vault/vault.kdbx"), "rb") as f:
+            return f.read()
 
     def backed(self, rel):
         return os.path.exists(os.path.join(self.drive, "Armor_29_Ultra", rel))
@@ -195,22 +264,63 @@ class WholeRun(unittest.TestCase):
     def test_usb(self):
         dry = self.l14_run("--dry-run")
         self.assertEqual(dry.returncode, 0, dry.stdout + dry.stderr)
-        self.assertFalse(os.path.exists(self.drive))
+        self.assertFalse(os.path.exists(os.path.join(self.drive, "Armor_29_Ultra")))
         self.assertFalse(os.path.exists(os.path.join(self.sd, "_to_delete")))
+        self.assertFalse(os.path.exists(os.path.join(self.sd, "Documents")))
         r = self.l14_run()
         self.assertEqual(r.returncode, 0, r.stdout + r.stderr)
         self.assertIn("unauthorized", r.stdout)
         s = self.check_after()
         self.assertEqual(s["via"], "usb")
-        self.assertEqual(os.listdir(os.path.join(self.l14, ".cache/phone-care")), ["stage"])
         self.assertEqual(os.listdir(os.path.join(self.l14, ".cache/phone-care/stage")), [])
+        self.assertEqual(os.listdir(os.path.join(self.l14, ".cache/phone-care/outbox")), [])
+        self.assertEqual(self.phone_vault(), b"vault-v1")
+        self.assertTrue(os.path.exists(os.path.join(self.sd, self.keys_from)))
         logs = os.listdir(os.path.join(self.l14, "logs", dt.date.today().strftime("%Y-%m")))
         self.assertTrue(any(l.startswith("phone-care-Armor_29_Ultra-") for l in logs))
         again = self.l14_run()
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-        self.assertIn("0 to copy", again.stdout)
+        self.assertIn("2 to copy", again.stdout)   # the vault and the other phone's keys, new on the phone
+        self.assertIn("0 to copy", self.l14_run().stdout)
         self.assertIn("waiting for you to delete: 5 files", again.stdout)
         self.assertIn("[ok]", self.l14_run("status").stdout)
+        self.assertIn("Vault: the phone's copy is up to date", again.stdout)
+        self.assertNotIn("Dune keys:", again.stdout)
+        # Drive's vault moves on: the phone gets it
+        with open(self.vault, "wb") as f:
+            f.write(b"vault-v2-longer")
+        self.assertIn("newest copy from Drive is now on the phone", self.l14_run().stdout)
+        self.assertEqual(self.phone_vault(), b"vault-v2-longer")
+        # the phone's copy is saved on the phone: never overwritten, even though Drive changed too – until told to
+        pv = os.path.join(self.sd, "Documents/Vault/vault.kdbx")
+        with open(pv, "wb") as f:
+            f.write(b"edited-on-the-phone")
+        os.utime(pv, (time.time() + 4000, time.time() + 4000))
+        with open(self.vault, "wb") as f:
+            f.write(b"vault-v3")
+        r3 = self.l14_run()
+        self.assertIn("NOT overwritten", r3.stdout)
+        self.assertEqual(self.phone_vault(), b"edited-on-the-phone")
+        self.assertTrue(self.backed("Documents/Vault/vault.kdbx"))
+        self.assertIn("NOT overwritten", self.l14_run().stdout)
+        self.l14_run("--push-vault")
+        self.assertEqual(self.phone_vault(), b"vault-v3")
+        self.assertIn("up to date", self.l14_run().stdout)
+        # ssh: the phone's public key is only added when asked, and only once
+        with open(os.path.join(self.sd, "Download/Dune/termux-Armor_29_Ultra.pub"), "w") as f:
+            f.write(self.pub + " u0_a1@localhost\n")
+        self.assertIn("phone-care authorise", self.l14_run().stdout)
+        ak = os.path.join(self.l14, ".ssh", "authorized_keys")
+        no = subprocess.run([sys.executable, SCRIPT, "authorise"], env=self.env, capture_output=True, text=True, input="n\n")
+        self.assertIn("not added", no.stdout)
+        self.assertFalse(os.path.exists(ak))
+        yes = subprocess.run([sys.executable, SCRIPT, "authorise"], env=self.env, capture_output=True, text=True, input="y\n")
+        self.assertIn("added as termux-Armor_29_Ultra", yes.stdout)
+        with open(ak) as f:
+            self.assertEqual(f.read(), self.pub + " termux-Armor_29_Ultra\n")
+        self.assertEqual(stat.S_IMODE(os.stat(ak).st_mode), 0o600)
+        self.assertIn("already allowed", self.l14_run("authorise").stdout)
+        self.assertNotIn("phone-care authorise", self.l14_run().stdout)
         u = self.l14_run("undo")
         self.assertIn("5 files put back", u.stdout)
         for rel in self.files:
@@ -221,9 +331,9 @@ class WholeRun(unittest.TestCase):
         home = os.path.join(self.t, "termuxhome")
         os.makedirs(os.path.join(home, ".ssh"))
         os.makedirs(os.path.join(home, "bin"))
-        for rel in (".ssh/id_ed25519", "bin/l14"):
+        for rel, text in ((".ssh/id_ed25519", "x"), ("bin/l14", "x"), (".ssh/id_ed25519.pub", self.pub + " u0_a1@localhost\n")):
             with open(os.path.join(home, rel), "w") as f:
-                f.write("x")
+                f.write(text)
         env = dict(self.env, HOME=home, PHONE_CARE_TEST="1", PHONE_CARE_SD=self.sd, PHONE_CARE_SSH=os.path.join(self.bin, "fakessh"),
                    PHONE_CARE_REMOTE=f"{sys.executable} {SCRIPT}", PHONE_CARE_BATCH="60", PREFIX="")
         r = subprocess.run(["bash", TERMUX], env=env, capture_output=True, text=True)
@@ -236,9 +346,30 @@ class WholeRun(unittest.TestCase):
         self.assertIn("./bin/l14", names)
         self.assertNotIn(".ssh", names)
         self.assertEqual(os.listdir(os.path.join(self.l14, ".cache/phone-care/inbox/Armor_29_Ultra")), [])
+        self.assertEqual(self.phone_vault(), b"vault-v1")
+        self.assertTrue(os.path.exists(os.path.join(self.sd, self.keys_from)))
+        with open(os.path.join(self.sd, "Download/Dune/termux-Armor_29_Ultra.pub")) as f:
+            self.assertTrue(f.read().startswith(self.pub))
+        self.assertEqual(os.listdir(os.path.join(self.l14, ".cache/phone-care/outbox")), [])
         again = subprocess.run(["bash", TERMUX, "--no-tidy"], env=env, capture_output=True, text=True)
         self.assertEqual(again.returncode, 0, again.stdout + again.stderr)
-        self.assertIn("== 0 files to send", again.stdout)
+        self.assertIn("== 2 files to send", again.stdout)   # the vault and the other phone's keys, new on the phone
+        self.assertIn("Vault: the phone's copy is up to date", again.stderr)
+        third = subprocess.run(["bash", TERMUX, "--no-tidy"], env=env, capture_output=True, text=True)
+        self.assertIn("== 0 files to send", third.stdout)
+        with open(self.vault, "wb") as f:
+            f.write(b"vault-v2-longer")
+        subprocess.run(["bash", TERMUX, "--no-tidy"], env=env, capture_output=True, text=True)
+        self.assertEqual(self.phone_vault(), b"vault-v2-longer")
+        pv = os.path.join(self.sd, "Documents/Vault/vault.kdbx")
+        with open(pv, "wb") as f:
+            f.write(b"edited-on-the-phone")
+        os.utime(pv, (time.time() + 4000, time.time() + 4000))
+        kept = subprocess.run(["bash", TERMUX, "--no-tidy"], env=env, capture_output=True, text=True)
+        self.assertIn("NOT overwritten", kept.stderr)
+        self.assertEqual(self.phone_vault(), b"edited-on-the-phone")
+        subprocess.run(["bash", TERMUX, "--no-tidy", "--push-vault"], env=env, capture_output=True, text=True)
+        self.assertEqual(self.phone_vault(), b"vault-v2-longer")
 
     def test_termux_refuses_to_run_on_a_computer(self):
         r = subprocess.run(["bash", TERMUX], env=dict(os.environ, PREFIX="/usr", PHONE_CARE_TEST=""), capture_output=True, text=True)

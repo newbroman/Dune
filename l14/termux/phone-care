@@ -3,6 +3,7 @@
 #
 #   phone-care             back up, then set junk aside in _to_delete
 #   phone-care --no-tidy   back up only
+#   phone-care --push-vault   also replace the vault copy on this phone, even if it was changed here
 #
 # Dune's "Phone care" (Settings) runs this for you. It is the phone's half of l14/phone-care.py:
 #   1. lists the phone's photos, videos, downloads, documents, recordings and WhatsApp media;
@@ -11,7 +12,11 @@
 #   3. sends Termux's own home folder as one archive (without ~/.ssh and ~/.gnupg);
 #   4. the L14 checks the backup against the list and answers with what may be set aside;
 #   5. those files are MOVED to /sdcard/_to_delete/<date>/ – nothing is deleted. Look through that
-#      folder in a file manager and delete it when you're happy.
+#      folder in a file manager and delete it when you're happy;
+#   6. the L14 hands back what belongs ON the phone: the newest vault from Drive (Documents/Vault) and the
+#      newest saved-keys file another phone made (Download/Dune) – see l14/phone-care.py.
+# Termux's PUBLIC ssh key is left in Download/Dune/termux-<phone>.pub, so the L14 can let this phone in
+# over USB (there: phone-care authorise). The private key never leaves the phone.
 # The first backup of a phone is quicker over USB (on the L14: phone-care). Needs "ssh l14" to work
 # (Dune › L14 › set up Termux), Tailscale on, and ~/bin/phone-care on the L14 (l14/install.sh).
 # This is the PHONE's half: it runs in Termux, not on the L14.
@@ -28,10 +33,12 @@ REMOTE=${PHONE_CARE_REMOTE:-bin/phone-care}
 SSH=${PHONE_CARE_SSH:-ssh}
 BATCH=${PHONE_CARE_BATCH:-1500000000}
 TIDY=yes
+VAULT=""
 for a in "$@"; do
   case "$a" in
     --no-tidy) TIDY=no ;;
-    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    --push-vault) VAULT=--push-vault ;;
+    -h|--help) sed -n '2,22p' "$0"; exit 0 ;;
     *) echo "phone-care: unknown option $a" >&2; exit 2 ;;
   esac
 done
@@ -59,8 +66,13 @@ if [ ! -r "$SD/Download" ] && [ ! -r "$SD/DCIM" ]; then
   command -v termux-setup-storage >/dev/null 2>&1 && termux-setup-storage
   stop "Termux can't see the phone's files yet. Tap Allow on the question that just appeared, then run this again."
 fi
+# this phone's public key, where the L14 can read it over USB
+if ls "$HOME"/.ssh/id_*.pub >/dev/null 2>&1; then
+  mkdir -p "$SD/Download/Dune" 2>/dev/null && cat "$HOME"/.ssh/id_*.pub >"$SD/Download/Dune/termux-$NAME.pub" 2>/dev/null
+fi
 if ! $SSH -o BatchMode=yes -o ConnectTimeout=20 "$L14" true 2>/dev/null </dev/null; then
-  stop "The L14 isn't answering. Turn Tailscale on (Dune › L14 › Connect does it) and check the L14 is awake, then run this again."
+  say "The L14 isn't answering. Turn Tailscale on (Dune › L14 › Connect does it) and check the L14 is awake, then run this again."
+  stop "If this phone has never been let into the L14: plug it into the L14 by USB and run there:  phone-care authorise"
 fi
 INBOX=$(remote inbox "$NAME" 2>/dev/null </dev/null) || INBOX=
 [ -n "$INBOX" ] || stop "The L14 has no ~/bin/phone-care yet. On the L14 run:  curl -fsSL https://raw.githubusercontent.com/newbroman/Dune/main/l14/install.sh | bash"
@@ -122,6 +134,17 @@ if [ -s "$T/moves" ]; then
     mkdir -p "$d" && mv -n "$SD/$p" "$d/" && [ ! -e "$SD/$p" ] && moved=$((moved + 1))
   done <"$T/moves"
   say "== $moved files moved to _to_delete/$day on the phone. Nothing was deleted: look through it and delete it when you're happy."
+fi
+# ---- 6. what belongs on the phone: the vault, another phone's saved keys
+OUT=$(remote outbox "$NAME" "$VAULT" </dev/null) || OUT=
+if [ -n "$OUT" ]; then
+  if rsync -rt --omit-dir-times -e "$SSH" "$L14:$OUT" "$SD/" 2>/dev/null || rsync -r -e "$SSH" "$L14:$OUT" "$SD/"; then
+    remote delivered "$NAME" </dev/null
+  else
+    remote delivered "$NAME" --failed </dev/null; say "== Couldn't fetch the files for this phone from the L14."; rc=1
+  fi
+else
+  remote delivered "$NAME" </dev/null
 fi
 if [ "$rc" = 0 ]; then say "== Done: this phone is backed up on Drive (99 Backups/phones/$NAME)."
 else say "== Finished with problems – see the lines above. Run it again; only what is missing is sent."; fi
