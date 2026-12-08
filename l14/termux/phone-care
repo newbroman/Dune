@@ -1,0 +1,128 @@
+#!/data/data/com.termux/files/usr/bin/bash
+# phone-care: back this phone up to Google Drive through the L14, then tidy it. No cable needed.
+#
+#   phone-care             back up, then set junk aside in _to_delete
+#   phone-care --no-tidy   back up only
+#
+# Dune's "Phone care" (Settings) runs this for you. It is the phone's half of l14/phone-care.py:
+#   1. lists the phone's photos, videos, downloads, documents, recordings and WhatsApp media;
+#   2. asks the L14 which of them the backup on Drive lacks, and sends only those (rsync over ssh,
+#      a batch at a time; the L14 passes each batch on to Drive and empties its inbox);
+#   3. sends Termux's own home folder as one archive (without ~/.ssh and ~/.gnupg);
+#   4. the L14 checks the backup against the list and answers with what may be set aside;
+#   5. those files are MOVED to /sdcard/_to_delete/<date>/ – nothing is deleted. Look through that
+#      folder in a file manager and delete it when you're happy.
+# The first backup of a phone is quicker over USB (on the L14: phone-care). Needs "ssh l14" to work
+# (Dune › L14 › set up Termux), Tailscale on, and ~/bin/phone-care on the L14 (l14/install.sh).
+# This is the PHONE's half: it runs in Termux, not on the L14.
+case "${PREFIX:-}${PHONE_CARE_TEST:-}" in *com.termux*|1) ;; *)
+  echo "This is for Termux on the phone, not $(hostname 2>/dev/null || echo this computer)."
+  echo "On the L14 the command is:  phone-care   (with the phone plugged in by USB)"
+  exit 1 ;;
+esac
+set -u
+
+SD=${PHONE_CARE_SD:-/sdcard}
+L14=${PHONE_CARE_HOST:-l14}
+REMOTE=${PHONE_CARE_REMOTE:-bin/phone-care}
+SSH=${PHONE_CARE_SSH:-ssh}
+BATCH=${PHONE_CARE_BATCH:-1500000000}
+TIDY=yes
+for a in "$@"; do
+  case "$a" in
+    --no-tidy) TIDY=no ;;
+    -h|--help) sed -n '2,17p' "$0"; exit 0 ;;
+    *) echo "phone-care: unknown option $a" >&2; exit 2 ;;
+  esac
+done
+
+say() { printf '%s\n' "$*"; }
+stop() { say "$*"; exit 1; }
+remote() { $SSH -o BatchMode=yes -o ConnectTimeout=20 "$L14" "$REMOTE $*"; }
+
+command -v termux-wake-lock >/dev/null 2>&1 && termux-wake-lock
+T=$(mktemp -d)
+cleanup() { rm -rf "$T"; command -v termux-wake-unlock >/dev/null 2>&1 && termux-wake-unlock; }
+trap cleanup EXIT
+
+MODEL=$(getprop ro.product.model 2>/dev/null || echo "${PHONE_CARE_MODEL:-phone}")
+NAME=$(printf '%s' "$MODEL" | sed -E 's/[^A-Za-z0-9]+/_/g; s/^_+//; s/_+$//')
+[ -n "$NAME" ] || NAME=phone
+say "== Phone care: $MODEL"
+
+for tool in rsync ssh; do
+  command -v "$tool" >/dev/null 2>&1 && continue
+  say "== installing $tool"
+  pkg install -y "$([ "$tool" = ssh ] && echo openssh || echo "$tool")" </dev/null || stop "Couldn't install $tool – try: pkg update, then run this again."
+done
+if [ ! -r "$SD/Download" ] && [ ! -r "$SD/DCIM" ]; then
+  command -v termux-setup-storage >/dev/null 2>&1 && termux-setup-storage
+  stop "Termux can't see the phone's files yet. Tap Allow on the question that just appeared, then run this again."
+fi
+if ! $SSH -o BatchMode=yes -o ConnectTimeout=20 "$L14" true 2>/dev/null </dev/null; then
+  stop "The L14 isn't answering. Turn Tailscale on (Dune › L14 › Connect does it) and check the L14 is awake, then run this again."
+fi
+INBOX=$(remote inbox "$NAME" 2>/dev/null </dev/null) || INBOX=
+[ -n "$INBOX" ] || stop "The L14 has no ~/bin/phone-care yet. On the L14 run:  curl -fsSL https://raw.githubusercontent.com/newbroman/Dune/main/l14/install.sh | bash"
+
+# ---- 1. what is on the phone
+say "== listing the phone's files"
+remote folders >"$T/folders" </dev/null || stop "Couldn't ask the L14 which folders to back up."
+( cd "$SD" || exit 1
+  while IFS= read -r d; do
+    [ -d "$d" ] && [ -r "$d" ] || continue
+    find "$d" -type f ! -path '*/.thumbnails/*' ! -name '.trashed-*' ! -name '.pending-*' -exec stat -c '%s/%Y/%n' {} + 2>/dev/null
+  done <"$T/folders" ) >"$T/manifest"
+[ -s "$T/manifest" ] || stop "Found no files to back up under $SD."
+say "   $(wc -l <"$T/manifest" | tr -d ' ') files"
+
+# ---- 2. what the backup lacks
+remote need "$NAME" <"$T/manifest" >"$T/need" || stop "The L14 couldn't read the backup on Drive (is Drive mounted there?)."
+N=$(wc -l <"$T/need" | tr -d ' ')
+say "== $N files to send"
+
+send() {  # the paths in $T/chunk, then on to Drive
+  [ -s "$T/chunk" ] || return 0
+  rsync -a --no-perms --no-owner --no-group --partial --info=progress2 -e "$SSH" --files-from="$T/chunk" "$SD/" "$L14:$INBOX/" || FAILED=1
+  remote upload "$NAME" || FAILED=1
+  : >"$T/chunk"
+}
+FAILED=0; bytes=0; sent=0
+: >"$T/chunk"
+while IFS= read -r line; do
+  size=${line%%/*}; path=${line#*/}
+  printf '%s\n' "$path" >>"$T/chunk"
+  bytes=$((bytes + size)); sent=$((sent + 1))
+  if [ "$bytes" -ge "$BATCH" ]; then send </dev/null; bytes=0; say "   $sent/$N sent"; fi
+done <"$T/need"
+send </dev/null
+
+# ---- 3. Termux's own home, as one archive (no ssh or gpg keys)
+mkdir -p "$T/home/Termux"
+if tar -czf "$T/home/Termux/termux-home.tar.gz" -C "$HOME" --exclude=./.ssh --exclude=./.gnupg --exclude=./storage --exclude=./.cache . 2>/dev/null; then
+  rsync -a --no-perms -e "$SSH" "$T/home/" "$L14:$INBOX/" && say "== Termux home sent ($(du -h "$T/home/Termux/termux-home.tar.gz" | cut -f1))"
+fi
+
+# ---- 4. check, and what may be set aside
+read -r _ total _ free _ < <(df -k "$SD" 2>/dev/null | tail -1) || true
+case "${total:-}${free:-}" in *[!0-9]*|"") space="" ;; *) space="$((free * 1024)) $((total * 1024))" ;; esac
+[ "$TIDY" = yes ] && flag="" || flag="--no-tidy"
+say "== checking the backup"
+remote ingest "$NAME" "$space" "$flag" >"$T/moves" </dev/null; rc=$?
+[ "$FAILED" = 1 ] && rc=1
+
+# ---- 5. set aside
+moved=0
+if [ -s "$T/moves" ]; then
+  day=$(date +%F)
+  mkdir -p "$SD/_to_delete" && : >"$SD/_to_delete/.nomedia"
+  while IFS= read -r p; do
+    [ -f "$SD/$p" ] || continue
+    d="$SD/_to_delete/$day/${p%/*}"
+    mkdir -p "$d" && mv -n "$SD/$p" "$d/" && [ ! -e "$SD/$p" ] && moved=$((moved + 1))
+  done <"$T/moves"
+  say "== $moved files moved to _to_delete/$day on the phone. Nothing was deleted: look through it and delete it when you're happy."
+fi
+if [ "$rc" = 0 ]; then say "== Done: this phone is backed up on Drive (99 Backups/phones/$NAME)."
+else say "== Finished with problems – see the lines above. Run it again; only what is missing is sent."; fi
+exit "$rc"
