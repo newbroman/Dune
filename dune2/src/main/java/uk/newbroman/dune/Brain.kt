@@ -56,7 +56,9 @@ object Secure {
  * page and the AI can look back after a notification has been cleared. Last 7 days, at most 600.
  */
 object InboxLog {
-    data class Entry(val time: Long, val pkg: String, val app: String, val title: String, val text: String, val kind: String)
+    data class Entry(val time: Long, val pkg: String, val app: String, val title: String, val text: String, val kind: String,
+        /** For an email: the address it came to, if known (see NotifItem.account). */
+        val account: String = "")
 
     private const val KEEP_MS = 7L * 24 * 3600 * 1000
     private const val MAX = 600
@@ -69,7 +71,7 @@ object InboxLog {
         val l = runCatching {
             val a = JSONArray(String(android.util.AtomicFile(file(ctx)).readFully()))
             (0 until a.length()).map { i -> a.getJSONObject(i).let {
-                Entry(it.getLong("t"), it.getString("p"), it.optString("a"), it.optString("ti"), it.optString("x"), it.optString("k"))
+                Entry(it.getLong("t"), it.getString("p"), it.optString("a"), it.optString("ti"), it.optString("x"), it.optString("k"), it.optString("ac"))
             } }
         }.getOrDefault(emptyList()).toMutableList()
         cache = l
@@ -88,7 +90,7 @@ object InboxLog {
         val snapshot = kept.toList()
         writer.execute {
             val a = JSONArray()
-            snapshot.forEach { a.put(JSONObject().put("t", it.time).put("p", it.pkg).put("a", it.app).put("ti", it.title).put("x", it.text).put("k", it.kind)) }
+            snapshot.forEach { a.put(JSONObject().put("t", it.time).put("p", it.pkg).put("a", it.app).put("ti", it.title).put("x", it.text).put("k", it.kind).put("ac", it.account)) }
             val f = android.util.AtomicFile(file(ctx))   // a crash mid-write can't wipe the log
             runCatching {
                 val out = f.startWrite()

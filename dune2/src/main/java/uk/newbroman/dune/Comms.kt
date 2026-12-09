@@ -52,6 +52,8 @@ data class Convo(
     val last: Long,
     val pkg: String,
     val kind: String,
+    /** The email accounts these arrived at, where the mail app said. */
+    val accounts: List<String> = emptyList(),
 ) {
     val replyable get() = live.firstOrNull { it.reply != null }
     val preview get() = live.firstOrNull()?.text ?: entries.lastOrNull()?.text.orEmpty()
@@ -68,8 +70,32 @@ object Convos {
             val newest = maxOf(e.lastOrNull()?.time ?: 0L, l.firstOrNull()?.time ?: 0L)
             val pkg = l.firstOrNull()?.pkg ?: e.last().pkg
             val kind = l.firstOrNull()?.kind ?: e.last().kind
-            Convo((l.firstOrNull()?.title ?: e.last().title).trim(), e, l, newest, pkg, kind)
+            Convo((l.firstOrNull()?.title ?: e.last().title).trim(), e, l, newest, pkg, kind,
+                (l.map { it.account } + e.map { it.account }).filter { it.isNotEmpty() }.distinct())
         }.sortedByDescending { it.last }
+    }
+
+    /** [c] cut down to what arrived at [account]; null if nothing did. */
+    fun only(c: Convo, account: String): Convo? {
+        val e = c.entries.filter { it.account == account }
+        val l = c.live.filter { it.account == account }
+        if (e.isEmpty() && l.isEmpty()) return null
+        return c.copy(entries = e, live = l, last = maxOf(e.lastOrNull()?.time ?: 0L, l.firstOrNull()?.time ?: 0L),
+            pkg = l.firstOrNull()?.pkg ?: e.last().pkg, accounts = listOf(account))
+    }
+}
+
+/** Which email account a message came to. Dune only knows what the mail app's notification says. */
+object Accounts {
+    private val ADDRESS = Regex("""[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+""")
+
+    /** The account from a notification's sub-text: Gmail puts the receiving address there when the phone has more than one account. */
+    fun of(subText: String?): String = subText?.trim()?.lowercase()?.takeIf { ADDRESS.matches(it) }.orEmpty()
+
+    /** A short name for the filter row and the tag: the part before the @, or the whole address if two accounts share it. */
+    fun short(account: String, all: List<String>): String {
+        val name = account.substringBefore('@')
+        return if (all.count { it.substringBefore('@') == name } > 1) account else name
     }
 }
 
@@ -95,10 +121,15 @@ object CommsHub : Hub {
             value = withContext(Dispatchers.IO) { Convos.build(InboxLog.all(act), items) }
         }
         var filter by rememberSaveable { mutableStateOf("all") }
+        var account by rememberSaveable { mutableStateOf("all") }
         var open by remember { mutableStateOf<String?>(null) }
         var showOther by remember { mutableStateOf(false) }
         val other = items.filter { it.kind == "other" }
+        // Email accounts seen in the last week; the account row only appears once there are two.
+        val accounts = convos.orEmpty().flatMap { it.accounts }.distinct().sorted()
+        val picked = if (account in accounts && accounts.size > 1) account else "all"
         val shown = convos.orEmpty().filter { filter == "all" || it.kind == filter }
+            .mapNotNull { if (picked == "all") it else Convos.only(it, picked) }
 
         HubPage("Comms", gestures) {
             item {
@@ -107,6 +138,12 @@ object CommsHub : Hub {
                     listOf("all" to "Everyone", "message" to "Messages", "email" to "Email").forEach { (k, l) ->
                         Text(l, color = if (filter == k) Sand else Dim, fontSize = 14.sp,
                             modifier = Modifier.combinedClickable { filter = k }.padding(end = 16.dp, bottom = 6.dp))
+                    }
+                }
+                if (accounts.size > 1) FlowRow {
+                    (listOf("all" to "All accounts") + accounts.map { it to Accounts.short(it, accounts) }).forEach { (k, l) ->
+                        Text(l, color = if (picked == k) Sand else Dim, fontSize = 14.sp,
+                            modifier = Modifier.combinedClickable { account = k }.padding(end = 16.dp, bottom = 6.dp))
                     }
                 }
                 if (Brain.ready(act)) Chip(if (vm.aiBusy) "…" else "✦ Catch me up") {
@@ -123,7 +160,7 @@ object CommsHub : Hub {
             }
             shown.forEach { c ->
                 item(key = "c:" + c.who.lowercase()) {
-                    ConvoRow(vm, c, open == c.who) { open = if (open == c.who) null else c.who }
+                    ConvoRow(vm, c, open == c.who, accounts) { open = if (open == c.who) null else c.who }
                 }
             }
             if (other.isNotEmpty()) item {
@@ -136,9 +173,11 @@ object CommsHub : Hub {
 }
 
 @Composable
-private fun ConvoRow(vm: LauncherVM, c: Convo, open: Boolean, toggle: () -> Unit) {
+private fun ConvoRow(vm: LauncherVM, c: Convo, open: Boolean, accounts: List<String>, toggle: () -> Unit) {
     val act = LocalContext.current as MainActivity
     val isNew = c.live.isNotEmpty()
+    // which account an email came to, once the phone has more than one
+    val tag = if (accounts.size > 1 && c.accounts.isNotEmpty()) " · " + c.accounts.joinToString("+") { Accounts.short(it, accounts) } else ""
     Column(Modifier.fillMaxWidth().padding(vertical = 7.dp)) {
         Row(Modifier.fillMaxWidth().combinedClickable(onClick = toggle), verticalAlignment = Alignment.CenterVertically) {
             Box(Modifier.size(38.dp).background(if (isNew) Sand else Faint, CircleShape), contentAlignment = Alignment.Center) {
@@ -148,7 +187,7 @@ private fun ConvoRow(vm: LauncherVM, c: Convo, open: Boolean, toggle: () -> Unit
             Column(Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(c.who, color = Fg, fontSize = 17.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
-                    Text("  ${vm.labelFor(c.pkg)} · ${ago(c.last)}", color = if (isNew) Sand else Faint, fontSize = 12.sp, maxLines = 1)
+                    Text("  ${vm.labelFor(c.pkg)}$tag · ${ago(c.last)}", color = if (isNew) Sand else Faint, fontSize = 12.sp, maxLines = 1)
                 }
                 Text(c.preview, color = Dim, fontSize = 14.sp, maxLines = if (open) 1 else 2, overflow = TextOverflow.Ellipsis)
             }
