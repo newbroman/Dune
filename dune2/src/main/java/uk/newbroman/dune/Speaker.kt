@@ -2,6 +2,7 @@ package uk.newbroman.dune
 
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.media.AudioAttributes
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
@@ -52,20 +53,74 @@ object Speaker {
         val r = t.setLanguage(locale)
         if (r == TextToSpeech.LANG_MISSING_DATA || r == TextToSpeech.LANG_NOT_SUPPORTED) {
             if (locale.language == "pl") {
-                // Reading Polish with an English voice is worse than useless: offer to install the voice instead.
+                // Reading Polish with an English voice is worse than useless. With no Polish voice on the phone, an
+                // online Polish voice says it instead (it used to go silent after one warning, 12 Dec 2026), and the
+                // first time, the screen to install the phone's own Polish voice opens.
                 if (!warnedPolish) {
                     warnedPolish = true
-                    ctx.toast("Install the Polish voice: Settings › Text-to-speech › Speech engine › Install voice data")
-                    ctx.tryStart(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA))
+                    ctx.toast("No Polish voice on this phone – using an online one. To install it: Settings › Text-to-speech › Install voice data")
+                    ctx.tryStart(Intent(TextToSpeech.Engine.ACTION_INSTALL_TTS_DATA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
                 }
+                online(ctx, text, "pl", flush)
                 return
             }
             t.language = Locale.UK
         }
+        // (queued behind an online Polish phrase still playing: said when it ends, not over it)
+        if (!flush && player != null) { after += text to locale; return }
+        if (flush) after.clear()
         t.speak(text, if (flush) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD, null, "dune" + System.nanoTime())
     }
 
-    fun stop() { tts?.stop(); pending.clear(); talking = false }
+    fun stop() { tts?.stop(); pending.clear(); talking = false; player?.let { runCatching { it.stop(); it.release() } }; player = null }
+
+    // ---- an online voice, for a language the phone has no voice for (Google Translate's speech, as its own site uses)
+
+    private var player: android.media.MediaPlayer? = null
+    private val queue = ArrayDeque<String>()
+    private val after = ArrayList<Pair<String, Locale>>()
+
+    /** Say [text] in [lang] with the online voice; [flush] drops anything still queued. Long text goes in pieces. */
+    fun online(ctx: Context, text: String, lang: String, flush: Boolean = true) {
+        val app = ctx.applicationContext
+        val parts = pieces(text)
+        if (flush) { queue.clear(); player?.let { runCatching { it.stop(); it.release() } }; player = null }
+        parts.forEach { queue += "https://translate.google.com/translate_tts?ie=UTF-8&client=tw-ob&tl=$lang&q=" + Uri.encode(it) }
+        if (player == null) next(app)
+    }
+
+    /** Pieces of at most ~180 characters, split at sentence or word ends (the service's limit is about 200). */
+    fun pieces(text: String): List<String> {
+        val out = ArrayList<String>(); var cur = StringBuilder()
+        for (w in text.trim().split(Regex("(?<=[.!?,;:])\\s+|\\s+"))) {
+            if (cur.length + w.length + 1 > 180 && cur.isNotEmpty()) { out += cur.toString(); cur = StringBuilder() }
+            if (cur.isNotEmpty()) cur.append(' '); cur.append(w)
+        }
+        if (cur.isNotBlank()) out += cur.toString()
+        return out
+    }
+
+    private fun next(app: Context) {
+        val url = queue.removeFirstOrNull() ?: run {
+            player = null; talking = false; duck(app, false)
+            val q = after.toList(); after.clear(); q.forEach { (t, l) -> say(app, t, l, false) }
+            return
+        }
+        val mp = android.media.MediaPlayer()
+        player = mp
+        runCatching {
+            mp.setAudioAttributes(attrs(onMedia))
+            mp.setDataSource(app, Uri.parse(url), mapOf("User-Agent" to "Mozilla/5.0 (Linux; Android) Dune"))
+            mp.setOnPreparedListener { talking = true; duck(app, true); it.start() }
+            mp.setOnCompletionListener { it.release(); if (player === it) next(app) }
+            mp.setOnErrorListener { m, _, _ ->
+                m.release(); if (player === m) { player = null; queue.clear(); talking = false; duck(app, false) }
+                app.toast("Couldn't play the online Polish voice (no internet?) – install the phone's Polish voice to hear it offline")
+                true
+            }
+            mp.prepareAsync()
+        }.onFailure { mp.release(); player = null; app.toast("Couldn't play the online Polish voice") }
+    }
 
     /**
      * Which volume Dune's voice follows. Media (the default) is the volume you turn up; the sat-nav
