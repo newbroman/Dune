@@ -7,6 +7,15 @@ plugins {
 }
 
 android {
+    testOptions { unitTests.all { it.maxHeapSize = "2g" } }
+    packaging {
+        jniLibs {
+            // native libraries compressed in the APK (a smaller download to sideload)
+            useLegacyPackaging = true
+            // OpenCV only for 64-bit phones: 32-bit ones fall back to sensor-only panoramas
+            excludes += "lib/armeabi-v7a/libopencv_java4.so"
+        }
+    }
     namespace = "uk.newbroman.dune"
     compileSdk = 35
 
@@ -14,8 +23,8 @@ android {
         applicationId = "uk.newbroman.dune2"
         minSdk = 26
         targetSdk = 35
-        versionCode = 105
-        versionName = "3.01"
+        versionCode = 106
+        versionName = "3.02"
         // phones only: keeps the wake-word engine's native code from tripling the APK
         ndk { abiFilters += listOf("arm64-v8a", "armeabi-v7a") }
     }
@@ -83,6 +92,8 @@ dependencies {
     // English ⇄ Polish translation on the phone (model downloaded once, then offline)
     implementation("com.google.mlkit:translate:17.0.3")
     implementation("net.java.dev.jna:jna:5.13.0@aar")
+    // panoramas: matching points between frames (SIFT), so frames line up even where the phone's compass is off
+    implementation("org.opencv:opencv:4.10.0")
     testImplementation("junit:junit:4.13.2")
     testImplementation("org.json:json:20240303")
 }

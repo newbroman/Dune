@@ -39,8 +39,9 @@ import kotlin.math.sqrt
  * a sweep around the horizon. Both carry Google's panorama metadata, so Google Photos opens them in its
  * 360 / panorama viewer.
  *
- * Frames are placed by orientation, not matched by their content, so turn the phone around the lens rather
- * than around yourself: things close by can show small steps at the joins; distant scenes join cleanly.
+ * The sensor only gives a first guess: frames are then lined up by matching points in their overlaps
+ * ([PanoFeatures], [PanoAlign]). Turn the phone around the lens rather than around yourself: things close by
+ * can still show small steps at the joins; distant scenes join cleanly.
  *
  * Coordinates: world is east/north/up (Android's rotation vector); device is x right, y up, z out of the
  * screen, natural (portrait) orientation; the camera looks along -z.
@@ -116,17 +117,28 @@ object Pano {
         val gs = small.map { it?.second }
         val sw = g0?.first?.first ?: 0; val sh = g0?.first?.second ?: 0
         var rots = shots.map { it.r }
-        var f0 = if (g0 != null) calibrate(rots, gs, sw, sh, fLong) else fLong
-        // The motion sensor drifts a degree or two over a 360: nudge each frame until it lines up with its
-        // neighbours (the first frame stays put), then measure the lens again on the better-placed frames.
-        if (g0 != null) rots = refine(rots, gs, sw, sh, f0)
+        // Place frames by what's in them: match points between overlapping frames and solve every frame's
+        // turn and the lens together. Some phones' sensors are 30°+ out in heading, which no nudging fixes.
+        val aligned = if (PanoFeatures.available()) runCatching {
+            val ms = PanoFeatures.match(shots.map { it.file }, rots) { progress(it) }
+            PanoAlign.solve(rots, ms, fLong, minPlaced = max(3, (shots.size * 0.4).toInt()))
+        }.getOrNull() else null
+        val f0: Double
+        if (aligned != null) {
+            rots = aligned.rots; f0 = aligned.f; lastRefine = aligned.log
+        } else {
+            // too little matched (or no OpenCV): the sensor's placement, nudged a little, lens from overlap
+            f0 = if (g0 != null) calibrate(rots, gs, sw, sh, fLong) else fLong
+            if (g0 != null) rots = refine(rots, gs, sw, sh, f0)
+            lastRefine = (if (PanoFeatures.available()) "too little matched · " else "no matcher · ") + lastRefine
+        }
         lastFocal = f0
         // and even out the brightness between frames
         val gain = if (g0 != null) gains(rots, gs, sw, sh, f0) else null
         lastLog = String.format(Locale.UK, "%d frames %d×%d · lens %.3f (phone said %.3f) · match %.2f · %s · gains %s",
             shots.size, fw, fh, f0, fLong, lastScore, lastRefine, gain?.joinToString(" ") { String.format(Locale.UK, "%.2f", it) } ?: "-")
         keepLast(ctx, shots, sphere, startAz, fLong)
-        val c = compose(rots, fw, fh, sphere, startAz, f0, progress, gain) { n ->
+        val c = compose(rots, fw, fh, sphere, startAz, f0, { p -> progress(if (aligned != null) 0.6f + 0.4f * p else p) }, gain) { n ->
             BitmapFactory.decodeFile(shots[n].file.path)?.let { bm ->
                 if (bm.width != fw || bm.height != fh) { bm.recycle(); null }
                 else IntArray(fw * fh).also { bm.getPixels(it, 0, fw, 0, 0, fw, fh); bm.recycle() }

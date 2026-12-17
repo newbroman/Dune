@@ -5,3 +5,6 @@
 -keep class * implements com.sun.jna.** { *; }
 -keep class org.vosk.** { *; }
 -dontwarn java.awt.**
+
+# OpenCV (panorama matching): native methods are found by class and method name.
+-keep class org.opencv.** { *; }
