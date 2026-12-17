@@ -31,7 +31,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** The apps button: every app as an icon grid, A to Z with a letter over each run, and a box to narrow it down. */
+/** The apps button: your 10 most used and 10 latest apps, then every app as an icon grid, A to Z with a letter
+ *  over each run, and a box to narrow it down. An app in Frequent isn't repeated in Recent. */
 @Composable
 fun IconsScreen(vm: LauncherVM) {
     val gestures = rememberOverscrollGestures(up = {}, down = { vm.goHome() })
@@ -54,6 +55,15 @@ object IconsPage {
                 .toSortedMap(compareBy<String> { it == "#" }.thenBy { it })
                 .flatMap { (letter, apps) -> listOf(letter to emptyList<AppEntry>()) + apps.chunked(COLS).map { "" to it } }
         }
+        // most opened (over the last 300 launches from Dune), then the latest ones not already there
+        val (frequent, recent) = remember(vm.apps, s.hidden, s.launchLog) {
+            val ok = { k: String -> k !in s.hidden && vm.appByKey(k) != null }
+            val counts = s.launchLog.filter(ok).groupingBy { it }.eachCount()
+            val firstSeen = s.launchLog.withIndex().reversed().associate { it.value to it.index }   // earliest index = latest use
+            val top = counts.keys.sortedWith(compareByDescending<String> { counts[it] }.thenBy { firstSeen[it] }).take(10)
+            val rec = s.launchLog.filter(ok).distinct().filter { it !in top }.take(10)
+            top.mapNotNull { vm.appByKey(it) } to rec.mapNotNull { vm.appByKey(it) }
+        }
         HubPage("Apps", gestures) {
             item {
                 Row(Modifier.fillMaxWidth().padding(bottom = 6.dp).border(1.dp, Faint, RoundedCornerShape(22.dp)).padding(horizontal = 16.dp),
@@ -64,6 +74,21 @@ object IconsPage {
                     if (q.isNotEmpty()) Text("✕", color = Dim, fontSize = 16.sp, modifier = Modifier.combinedClickable { q = "" }.padding(8.dp))
                 }
             }
+            if (q.isBlank()) listOf("Frequent" to frequent, "Recent" to recent).forEach { (title, list) ->
+                if (list.isNotEmpty()) {
+                    item(key = "h$title") { Text(title.uppercase(), color = Sand, fontSize = 13.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp)) }
+                    list.chunked(COLS).forEachIndexed { i, apps ->
+                        item(key = "$title$i") {
+                            Row(Modifier.fillMaxWidth()) {
+                                apps.forEach { a -> Tile(vm, a, Modifier.weight(1f)) }
+                                repeat(COLS - apps.size) { Spacer(Modifier.weight(1f)) }
+                            }
+                        }
+                    }
+                }
+            }
+            if (q.isBlank() && (frequent.isNotEmpty() || recent.isNotEmpty()))
+                item(key = "hAll") { Text("ALL APPS", color = Sand, fontSize = 13.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp)) }
             rows.forEachIndexed { i, (letter, apps) ->
                 item(key = "r$i") {
                     if (letter.isNotEmpty()) Text(letter, color = Sand, fontSize = 13.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 10.dp, bottom = 2.dp))

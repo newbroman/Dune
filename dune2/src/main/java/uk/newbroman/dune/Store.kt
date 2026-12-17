@@ -307,6 +307,11 @@ class Store private constructor(ctx: Context) {
             .map { Task(it.getLong("id"), it.getString("text"), it.getBoolean("done"), it.optString("project").ifBlank { null }) }
     } catch (e: Exception) { emptyList() }
 
+    /** Apps opened from Dune, newest first (app keys, last 300): the apps page's Frequent and Recent rows. */
+    var launchLog by mutableStateOf(readList("launchLog"))
+        private set
+    fun logLaunch(key: String) { launchLog = (listOf(key) + launchLog).take(300); writeList("launchLog", launchLog) }
+
     private fun readList(k: String) = (p.getString(k, "") ?: "").split('\n').filter { it.isNotBlank() }
     private fun writeList(k: String, l: List<String>) = p.edit().putString(k, l.joinToString("\n")).apply()
 }

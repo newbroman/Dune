@@ -574,6 +574,7 @@ class LauncherVM(app: Application) : AndroidViewModel(app) {
     fun launch(a: AppEntry) {
         try {
             la.startMainActivity(ComponentName(a.pkg, a.cls), a.user, null, null)
+            store.logLaunch(a.key)
             if (screen == Screen.DRAWER || screen == Screen.ICONS) viewModelScope.launch { kotlinx.coroutines.delay(300); screen = Screen.HOME }
         } catch (e: Exception) { ctx.toast("Couldn't open ${a.label}") }
     }
