@@ -712,18 +712,30 @@ private fun AppRow(vm: LauncherVM, a: AppEntry) {
             Text(a.label, color = Fg, fontSize = 20.sp)
             if (fav) Text("  •", color = Sand, fontSize = 20.sp)
         }
-        DuneMenu(menu, onDismissRequest = { menu = false }) {
+        AppMenu(vm, a, menu) { menu = false }
+    }
+}
+
+/** An app's long-press menu: favourite, its shortcuts, group, hide, info, uninstall. */
+@Composable
+internal fun AppMenu(vm: LauncherVM, a: AppEntry, open: Boolean, close: () -> Unit) {
+    val ctx = LocalContext.current
+    val s = vm.store
+    val fav = a.key in s.favourites
+    fun dismiss() { close() }
+    run {
+        DuneMenu(open, onDismissRequest = { dismiss() }) {
             DropdownMenuItem(
                 text = { Text(if (fav) "Remove from favourites" else "Add to favourites") },
-                onClick = { menu = false; s.toggleFavourite(a.key) })
+                onClick = { dismiss(); s.toggleFavourite(a.key) })
             vm.appShortcuts(a).forEach { sc ->
-                DropdownMenuItem(text = { Text("› " + (sc.shortLabel ?: "")) }, onClick = { menu = false; vm.launchShortcutInfo(sc) })
+                DropdownMenuItem(text = { Text("› " + (sc.shortLabel ?: "")) }, onClick = { dismiss(); vm.launchShortcutInfo(sc) })
             }
-            DropdownMenuItem(text = { Text("Move or copy to group…  (${vm.groupOf(a)})") }, onClick = { menu = false; vm.moving = a })
-            DropdownMenuItem(text = { Text("Hide") }, onClick = { menu = false; s.setHidden(a.key, true) })
-            DropdownMenuItem(text = { Text("App info") }, onClick = { menu = false; vm.appInfo(a) })
+            DropdownMenuItem(text = { Text("Move or copy to group…  (${vm.groupOf(a)})") }, onClick = { dismiss(); vm.moving = a })
+            DropdownMenuItem(text = { Text("Hide") }, onClick = { dismiss(); s.setHidden(a.key, true) })
+            DropdownMenuItem(text = { Text("App info") }, onClick = { dismiss(); vm.appInfo(a) })
             DropdownMenuItem(text = { Text("Uninstall") }, onClick = {
-                menu = false
+                dismiss()
                 ctx.tryStart(Intent(Intent.ACTION_DELETE, Uri.parse("package:${a.pkg}")))
             })
         }
