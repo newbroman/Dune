@@ -24,6 +24,8 @@ data class NotifItem(
     val reply: Notification.Action? = null,
     /** "message", "email" or "other" – for the inbox filters. */
     val kind: String = "other",
+    /** For an email: the address it came to, when the mail app says (Gmail does once the phone has two accounts). Else "". */
+    val account: String = "",
 )
 
 /** Mirrors the phone's dismissable notifications so the home screen can list them. */
@@ -57,7 +59,7 @@ class NotifService : NotificationListenerService() {
         val n = items.value.firstOrNull { it.key == sbn?.key } ?: return
         if (n.kind != "other") runCatching {
             val app = packageManager.getApplicationLabel(packageManager.getApplicationInfo(n.pkg, 0)).toString()
-            InboxLog.add(this, InboxLog.Entry(n.time, n.pkg, app, n.title, n.text, n.kind))
+            InboxLog.add(this, InboxLog.Entry(n.time, n.pkg, app, n.title, n.text, n.kind, n.account))
         }
         if (n.isMessage && Drive.active.value && Store.get(this).driveReadAloud.value) {
             val id = n.key + "|" + n.text
@@ -96,6 +98,7 @@ class NotifService : NotificationListenerService() {
                     isMessage = nt.category == Notification.CATEGORY_MESSAGE || msgs != null || reply != null,
                     reply = reply,
                     kind = Kind.of(s.packageName, nt.category, nt.category == Notification.CATEGORY_MESSAGE || msgs != null || reply != null),
+                    account = if (Kind.of(s.packageName, nt.category, false) == "email") Accounts.of(ex.getCharSequence(Notification.EXTRA_SUB_TEXT)?.toString()) else "",
                 )
             }
     }
