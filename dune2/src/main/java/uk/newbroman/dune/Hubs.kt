@@ -77,9 +77,9 @@ interface Hub {
 }
 
 object Hubs {
-    val ALL: List<Hub> = listOf(HomeHub, CommsHub, TasksHub, ClaudeHub, LearnHub, MusicHub, RecordHub, ConnectHub, HouseHub, ShopHub, NewboroughHub, PolskaHub, MapHub, WeatherHub, IconsHub, AppsHub, WidgetsHub, RozmowaHub)
+    val ALL: List<Hub> = listOf(HomeHub, CommsHub, TasksHub, ClaudeHub, LearnHub, MusicHub, RecordHub, ConnectHub, HouseHub, ShopHub, NewboroughHub, PolskaHub, MapHub, WeatherHub, AppsHub, WidgetsHub, RozmowaHub)
     /** Hubs switched on by default; a new one in this list is added once, after an update. */
-    private val DEFAULT_ON = listOf("home", "comms", "tasks", "claude", "learn", "music", "record", "connect", "house", "shop", "warren", "polska", "map", "weather", "icons")
+    private val DEFAULT_ON = listOf("home", "comms", "tasks", "claude", "learn", "music", "record", "connect", "house", "shop", "warren", "polska", "map", "weather")
     /** Hubs added after 2.1 (before this check existed), so phones updating from 2.0/2.1 are offered them. */
     private val NEW_IN_2_2 = listOf("record", "music", "connect", "claude", "learn")
     fun byId(id: String) = ALL.firstOrNull { it.id == id }
@@ -198,7 +198,8 @@ fun HubScreen(vm: LauncherVM) {
             Spacer(Modifier.weight(1f))
             Text("open", color = Dim, fontSize = 14.sp, modifier = Modifier.combinedClickable { vm.screen = Screen.OPEN }.padding(vertical = 12.dp))
             Spacer(Modifier.weight(1f))
-            Text("apps  ⌃", color = Fg, fontSize = 17.sp, modifier = Modifier.combinedClickable { vm.screen = Screen.DRAWER }.padding(12.dp))
+            // apps: every app as icons (swipe up still gives the search and command list)
+            Text("apps  ⌃", color = Fg, fontSize = 17.sp, modifier = Modifier.combinedClickable { vm.screen = Screen.ICONS }.padding(12.dp))
         }
     }
 }

@@ -143,6 +143,7 @@ fun DuneApp(vm: LauncherVM) {
                     Screen.WELLS -> WellsFull(vm)
                     Screen.SHOP -> ShopScreen(vm)
                     Screen.OPEN -> OpenAppsScreen(vm)
+                    Screen.ICONS -> IconsScreen(vm)
                 }
                 }
             }

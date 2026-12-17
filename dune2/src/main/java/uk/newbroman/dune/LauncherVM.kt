@@ -36,7 +36,7 @@ data class AppEntry(
 const val PORTFOLIO = "https://newbroman.github.io/"
 val PORTFOLIO_APP = WebApp("My GitHub apps", PORTFOLIO, "")
 
-enum class Screen { HOME, DRAWER, SETTINGS, GROUP, DRIVE, WIDGET_PICK, ROZMOWA, CAMERA, CLOZE, WELLS, SHOP, OPEN }
+enum class Screen { HOME, DRAWER, SETTINGS, GROUP, DRIVE, WIDGET_PICK, ROZMOWA, CAMERA, CLOZE, WELLS, SHOP, OPEN, ICONS }
 
 /** Group rules: "Name | keyword, keyword". First matching group wins; a manual move always wins. */
 val DEFAULT_GROUP_RULES = """
@@ -574,7 +574,7 @@ class LauncherVM(app: Application) : AndroidViewModel(app) {
     fun launch(a: AppEntry) {
         try {
             la.startMainActivity(ComponentName(a.pkg, a.cls), a.user, null, null)
-            if (screen == Screen.DRAWER) viewModelScope.launch { kotlinx.coroutines.delay(300); screen = Screen.HOME }
+            if (screen == Screen.DRAWER || screen == Screen.ICONS) viewModelScope.launch { kotlinx.coroutines.delay(300); screen = Screen.HOME }
         } catch (e: Exception) { ctx.toast("Couldn't open ${a.label}") }
     }
 

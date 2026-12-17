@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.Text
@@ -30,15 +31,19 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-/** Every app as an icon grid, A to Z with a letter over each run, and a box to narrow it down. */
-object IconsHub : Hub {
-    override val id = "icons"; override val title = "Apps"; override val glyph = "⊞"
+/** The apps button: every app as an icon grid, A to Z with a letter over each run, and a box to narrow it down. */
+@Composable
+fun IconsScreen(vm: LauncherVM) {
+    val gestures = rememberOverscrollGestures(up = {}, down = { vm.goHome() })
+    androidx.compose.foundation.layout.Box(androidx.compose.ui.Modifier.systemBarsPadding()) {
+        IconsPage.Page(vm, gestures)
+    }
+}
+
+object IconsPage {
     private const val COLS = 4
 
-    @Composable override fun summary(vm: LauncherVM): String =
-        "${vm.apps.count { it.key !in vm.store.hidden }} apps · icons A–Z"
-
-    @Composable override fun Page(vm: LauncherVM, active: Boolean, gestures: NestedScrollConnection) {
+    @Composable fun Page(vm: LauncherVM, gestures: NestedScrollConnection) {
         var q by rememberSaveable { mutableStateOf("") }
         val s = vm.store
         // runs of apps by first letter (digits and symbols together under #), cut into rows of COLS
