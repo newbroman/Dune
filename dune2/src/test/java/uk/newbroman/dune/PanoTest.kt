@@ -92,6 +92,33 @@ class PanoTest {
         }
     }
 
+    // like a sunny wood: a blown-out sky above the trees, and each frame exposed a bit differently
+    private fun woodFrame(r: FloatArray, fw: Int, fh: Int, f: Double, exposure: Double) = FloatArray(fw * fh) { k ->
+        val u = k % fw; val v = k / fw
+        val d = unit(doubleArrayOf((u - (fw - 1) / 2.0) / f, -(v - (fh - 1) / 2.0) / f, -1.0))
+        val w = doubleArrayOf(r[0] * d[0] + r[1] * d[1] + r[2] * d[2], r[3] * d[0] + r[4] * d[1] + r[5] * d[2], r[6] * d[0] + r[7] * d[1] + r[8] * d[2])
+        val el = Math.toDegrees(asin(w[2].coerceIn(-1.0, 1.0)))
+        val base = if (el > 25) 255.0 else busy(Math.toDegrees(atan2(w[0], w[1])), el).toDouble()
+        (base * exposure).coerceIn(0.0, 255.0).toFloat()
+    }
+
+    @Test fun measuresTheLensWithBlownOutSkyAndChangingExposure() {
+        val fw = 120; val fh = 160; val trueF = 0.70
+        val ts = Pano.targets(true, Pano.fov(fw.toDouble(), trueF * fh), Pano.fov(fh.toDouble(), trueF * fh))
+        val rots = ts.map { rot(40 + it.yaw, it.pitch) }
+        val exp = ts.indices.map { 0.75 + 0.5 * ((it * 37) % 11) / 10.0 }
+        val g = rots.indices.map { woodFrame(rots[it], fw, fh, trueF * fh, exp[it]) }
+        for (guess in listOf(1.2, 0.5)) {
+            val got = Pano.calibrate(rots, g, fw, fh, guess)
+            assertTrue("guess $guess → $got, want ≈$trueF", abs(got - trueF) / trueF < 0.04)
+        }
+        // and the brightness: gains should undo the exposures (up to one overall factor)
+        val k = Pano.gains(rots, g, fw, fh, trueF)
+        val ratios = rots.indices.map { k[it] * exp[it] }
+        val mid = ratios.sorted()[ratios.size / 2]
+        assertTrue("gains off: ${ratios.map { "%.2f".format(it / mid) }}", ratios.count { abs(it / mid - 1) < 0.1 } >= ratios.size * 0.8)
+    }
+
     @Test fun sphereTargetsCoverPoles() {
         val ts = Pano.targets(true, 50.0, 64.0)
         assertTrue(ts.any { it.pitch == 90.0 } && ts.any { it.pitch == -90.0 })

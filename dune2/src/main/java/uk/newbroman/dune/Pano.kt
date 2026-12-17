@@ -25,6 +25,8 @@ import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.max
+import kotlin.math.exp
+import kotlin.math.ln
 import kotlin.math.min
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -114,7 +116,14 @@ object Pano {
             calibrate(shots.map { it.r }, small.map { it?.second }, g0.first.first, g0.first.second, fLong)
         } ?: fLong
         lastFocal = f0
-        val c = compose(shots.map { it.r }, fw, fh, sphere, startAz, f0, progress) { n ->
+        // and even out the brightness between frames
+        val gain = small.firstOrNull { it != null }?.let { g0 ->
+            gains(shots.map { it.r }, small.map { it?.second }, g0.first.first, g0.first.second, f0)
+        }
+        lastLog = String.format(Locale.UK, "%d frames %d×%d · lens %.3f (phone said %.3f) · match %.2f · gains %s",
+            shots.size, fw, fh, f0, fLong, lastScore, gain?.joinToString(" ") { String.format(Locale.UK, "%.2f", it) } ?: "-")
+        keepLast(ctx, shots, sphere, startAz, fLong)
+        val c = compose(shots.map { it.r }, fw, fh, sphere, startAz, f0, progress, gain) { n ->
             BitmapFactory.decodeFile(shots[n].file.path)?.let { bm ->
                 if (bm.width != fw || bm.height != fh) { bm.recycle(); null }
                 else IntArray(fw * fh).also { bm.getPixels(it, 0, fw, 0, 0, fw, fh); bm.recycle() }
@@ -124,6 +133,62 @@ object Pano {
         val bytes = ByteArrayOutputStream().also { bmp.compress(Bitmap.CompressFormat.JPEG, 92, it) }.toByteArray(); bmp.recycle()
         save(ctx, bytes, xmp(c.w, c.h, c.fullW, c.fullW / 2, c.left, c.top), sphere)
     }
+
+    /** What the last stitch measured, for the log and for sharing. */
+    @Volatile var lastLog = ""
+
+    private fun lastDir(ctx: Context) = File(ctx.filesDir, "pano-last")
+
+    /** Keeps the frames of the latest panorama (replacing the one before) so it can be stitched again or shared. */
+    private fun keepLast(ctx: Context, shots: List<Shot>, sphere: Boolean, startAz: Double, fLong: Double) = runCatching {
+        val d = lastDir(ctx); val tmp = File(ctx.filesDir, "pano-last.new")
+        tmp.deleteRecursively(); tmp.mkdirs()
+        val meta = org.json.JSONObject().put("sphere", sphere).put("startAz", startAz).put("fLong", fLong)
+            .put("model", Build.MANUFACTURER + " " + Build.MODEL).put("log", lastLog)
+        val arr = org.json.JSONArray()
+        shots.forEachIndexed { i, sh ->
+            val name = "f%02d.jpg".format(i)
+            sh.file.copyTo(File(tmp, name), overwrite = true)
+            arr.put(org.json.JSONObject().put("file", name).put("r", org.json.JSONArray(sh.r.map { it.toDouble() })))
+        }
+        File(tmp, "meta.json").writeText(meta.put("frames", arr).toString(1))
+        d.deleteRecursively(); tmp.renameTo(d)
+    }
+
+    fun hasLast(ctx: Context) = File(lastDir(ctx), "meta.json").exists()
+
+    /** Stitches the kept frames again (after an update to the stitcher, say). */
+    suspend fun restitch(ctx: Context, progress: (Float) -> Unit = {}): Uri? {
+        val d = lastDir(ctx)
+        val m = org.json.JSONObject(File(d, "meta.json").readText())
+        val fr = m.getJSONArray("frames")
+        // copy out first: stitching keeps its frames again, replacing this folder
+        val work = File(ctx.cacheDir, "pano-restitch").apply { deleteRecursively(); mkdirs() }
+        val shots = (0 until fr.length()).map { i ->
+            val o = fr.getJSONObject(i); val r = o.getJSONArray("r")
+            val f = File(work, o.getString("file")); File(d, o.getString("file")).copyTo(f, overwrite = true)
+            Shot(f, FloatArray(9) { r.getDouble(it).toFloat() })
+        }
+        return stitch(ctx, shots, m.getBoolean("sphere"), m.getDouble("startAz"), m.getDouble("fLong"), progress)
+            .also { work.deleteRecursively() }
+    }
+
+    /** The kept frames and their orientations as one zip in Downloads/Dune, to send for a look. */
+    fun shareLast(ctx: Context): Uri? = runCatching {
+        val d = lastDir(ctx)
+        val name = "Dune-pano-frames-" + SimpleDateFormat("yyyyMMdd-HHmm", Locale.US).format(Date()) + ".zip"
+        val v = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name); put(MediaStore.MediaColumns.MIME_TYPE, "application/zip")
+            if (Build.VERSION.SDK_INT >= 29) put(MediaStore.MediaColumns.RELATIVE_PATH, "Download/Dune")
+        }
+        val u = ctx.contentResolver.insert(if (Build.VERSION.SDK_INT >= 29) MediaStore.Downloads.EXTERNAL_CONTENT_URI else MediaStore.Files.getContentUri("external"), v) ?: return null
+        ctx.contentResolver.openOutputStream(u)?.use { os ->
+            java.util.zip.ZipOutputStream(os).use { z ->
+                d.listFiles()?.sortedBy { it.name }?.forEach { f -> z.putNextEntry(java.util.zip.ZipEntry(f.name)); f.inputStream().use { it.copyTo(z) }; z.closeEntry() }
+            }
+        }
+        u
+    }.getOrNull()
 
     /** The lens width the last stitch measured (focal length ÷ long side), to aim the next panorama's targets with. */
     @Volatile var lastFocal: Double? = null
@@ -139,51 +204,105 @@ object Pano {
      * [g] are small greyscale frames (w × h); returns [guess] if there's too little overlap to judge.
      */
     fun calibrate(rots: List<FloatArray>, g: List<FloatArray?>, w: Int, h: Int, guess: Double): Double {
-        val n = rots.size
-        val fwd = rots.map { forward(it) }
-        // neighbouring frames (closest pairs) are the ones that overlap
-        val pairs = ArrayList<Pair<Int, Int>>()
-        for (i in 0 until n) for (j in i + 1 until n) if (g[i] != null && g[j] != null) pairs += i to j
-        val near = pairs.sortedBy { (i, j) -> angle(fwd[i], fwd[j]) }.filter { (i, j) -> angle(fwd[i], fwd[j]) in 5.0..60.0 }.take(12)
+        val near = neighbours(rots, g)
         if (near.isEmpty()) return guess
-        val L = max(w, h).toDouble(); val cx = (w - 1) / 2.0; val cy = (h - 1) / 2.0
-        fun err(fl: Double): Double {
-            val f = fl * L
-            var sum = 0.0; var cnt = 0
+        // How well the frames agree at a lens width: the correlation of their overlapping parts (immune to one frame
+        // being brighter than the next), using only places with detail – blown-out sky and flat ground agree at any
+        // width, which pulled the old (brightness-difference) measure towards widths with little but sky in common.
+        fun score(fl: Double): Double {
+            var tot = 0.0; var wsum = 0.0
             for ((i, j) in near) {
-                val a = g[i]!!; val b = g[j]!!; val ra = rots[i]; val rb = rots[j]
-                var y = 4
-                while (y < h - 4) {
-                    var x = 4
-                    while (x < w - 4) {
-                        // pixel of frame i → device direction → world → frame j
-                        val dx = (x - cx) / f; val dy = -(y - cy) / f; val dz = -1.0
-                        val wx = ra[0] * dx + ra[1] * dy + ra[2] * dz; val wy = ra[3] * dx + ra[4] * dy + ra[5] * dz; val wz = ra[6] * dx + ra[7] * dy + ra[8] * dz
-                        val ex = rb[0] * wx + rb[3] * wy + rb[6] * wz; val ey = rb[1] * wx + rb[4] * wy + rb[7] * wz; val ez = rb[2] * wx + rb[5] * wy + rb[8] * wz
-                        if (ez < -0.1) {
-                            val u = cx + f * ex / -ez; val v = cy - f * ey / -ez
-                            if (u >= 1 && v >= 1 && u < w - 2 && v < h - 2) {
-                                val ui = u.toInt(); val vi = v.toInt(); val fu = (u - ui).toFloat(); val fv = (v - vi).toFloat()
-                                val k = vi * w + ui
-                                val bv = (b[k] * (1 - fu) + b[k + 1] * fu) * (1 - fv) + (b[k + w] * (1 - fu) + b[k + w + 1] * fu) * fv
-                                sum += abs(a[y * w + x] - bv); cnt++
-                            }
-                        }
-                        x += 3
-                    }
-                    y += 3
-                }
+                val (r, n) = pairCorr(rots[i], rots[j], g[i]!!, g[j]!!, w, h, fl)
+                if (n >= 120) { tot += r * n; wsum += n.toDouble() }
             }
-            // too little overlap at this width can't be trusted
-            return if (cnt < 300 * near.size / 4) Double.MAX_VALUE else sum / cnt
+            return if (wsum < 400) -1.0 else tot / wsum
         }
-        var best = guess; var bestE = err(guess)
+        var best = guess; var bestS = score(guess)
         var s = 0.45
-        while (s <= 2.2) { val fl = guess * s; val e = err(fl); if (e < bestE) { bestE = e; best = fl }; s *= 1.03 }
-        // and finer around the best
+        while (s <= 2.2) { val fl = guess * s; val v = score(fl); if (v > bestS) { bestS = v; best = fl }; s *= 1.03 }
         var t = 0.97
-        while (t <= 1.03) { val fl = best * t; val e = err(fl); if (e < bestE) { bestE = e; best = fl }; t += 0.004 }
-        return best
+        while (t <= 1.03) { val fl = best * t; val v = score(fl); if (v > bestS) { bestS = v; best = fl }; t += 0.004 }
+        lastScore = bestS
+        // a poor match anywhere means the frames can't tell us: keep what the phone says
+        return if (bestS < 0.35) guess else best
+    }
+
+    /** How well the best lens width lined the frames up (correlation, 1 = perfectly), for the log. */
+    @Volatile var lastScore = 0.0
+
+    /** Pairs of frames that should overlap: the closest ones, not too close to say anything. */
+    private fun neighbours(rots: List<FloatArray>, g: List<FloatArray?>): List<Pair<Int, Int>> {
+        val fwd = rots.map { forward(it) }
+        val pairs = ArrayList<Pair<Int, Int>>()
+        for (i in rots.indices) for (j in i + 1 until rots.size) if (g[i] != null && g[j] != null) pairs += i to j
+        return pairs.filter { (i, j) -> angle(fwd[i], fwd[j]) in 5.0..60.0 }.sortedBy { (i, j) -> angle(fwd[i], fwd[j]) }.take(24)
+    }
+
+    /** Walks frame a's detailed pixels into frame b at lens width [fl]; calls [each] with both brightnesses. */
+    private inline fun overlap(ra: FloatArray, rb: FloatArray, a: FloatArray, b: FloatArray, w: Int, h: Int, fl: Double,
+                               each: (Float, Float) -> Unit) {
+        val f = fl * max(w, h); val cx = (w - 1) / 2.0; val cy = (h - 1) / 2.0
+        var y = 3
+        while (y < h - 3) {
+            var x = 3
+            while (x < w - 3) {
+                val k0 = y * w + x
+                val av = a[k0]
+                // detail here (and not blown out): skip flat sky, flat shadow and the sun
+                val gx = a[k0 + 1] - a[k0 - 1]; val gy = a[k0 + w] - a[k0 - w]
+                if (av < 245f && av > 8f && gx * gx + gy * gy > 36f) {
+                    val dx = (x - cx) / f; val dy = -(y - cy) / f; val dz = -1.0
+                    val wx = ra[0] * dx + ra[1] * dy + ra[2] * dz; val wy = ra[3] * dx + ra[4] * dy + ra[5] * dz; val wz = ra[6] * dx + ra[7] * dy + ra[8] * dz
+                    val ex = rb[0] * wx + rb[3] * wy + rb[6] * wz; val ey = rb[1] * wx + rb[4] * wy + rb[7] * wz; val ez = rb[2] * wx + rb[5] * wy + rb[8] * wz
+                    if (ez < -0.1) {
+                        val u = cx + f * ex / -ez; val v = cy - f * ey / -ez
+                        if (u >= 1 && v >= 1 && u < w - 2 && v < h - 2) {
+                            val ui = u.toInt(); val vi = v.toInt(); val fu = (u - ui).toFloat(); val fv = (v - vi).toFloat()
+                            val k = vi * w + ui
+                            each(av, (b[k] * (1 - fu) + b[k + 1] * fu) * (1 - fv) + (b[k + w] * (1 - fu) + b[k + w + 1] * fu) * fv)
+                        }
+                    }
+                }
+                x += 2
+            }
+            y += 2
+        }
+    }
+
+    /** Correlation of the overlap of two frames at a lens width, and how many points it rests on. */
+    private fun pairCorr(ra: FloatArray, rb: FloatArray, a: FloatArray, b: FloatArray, w: Int, h: Int, fl: Double): Pair<Double, Int> {
+        var n = 0; var sa = 0.0; var sb = 0.0; var saa = 0.0; var sbb = 0.0; var sab = 0.0
+        overlap(ra, rb, a, b, w, h, fl) { x, y -> n++; sa += x; sb += y; saa += x * x; sbb += y * y; sab += x * y }
+        if (n < 30) return 0.0 to 0
+        val va = saa - sa * sa / n; val vb = sbb - sb * sb / n
+        if (va <= 1e-6 || vb <= 1e-6) return 0.0 to 0
+        return (sab - sa * sb / n) / sqrt(va * vb) to n
+    }
+
+    /**
+     * Brightness per frame so neighbours match where they overlap (exposure changes as you turn towards the sun):
+     * least squares on the log of the overlap means, gently held to 1. Returns a multiplier per frame.
+     */
+    fun gains(rots: List<FloatArray>, g: List<FloatArray?>, w: Int, h: Int, fl: Double): DoubleArray {
+        val n = rots.size
+        val eq = ArrayList<Triple<Int, Int, Double>>()   // i, j, log(mean_i / mean_j) over their overlap
+        for ((i, j) in neighbours(rots, g)) {
+            var c = 0; var si = 0.0; var sj = 0.0
+            overlap(rots[i], rots[j], g[i]!!, g[j]!!, w, h, fl) { x, y -> if (y < 245f && y > 8f) { c++; si += x; sj += y } }
+            if (c >= 80 && si > 0 && sj > 0) eq += Triple(i, j, ln(si / sj))
+        }
+        val lg = DoubleArray(n)
+        repeat(60) {
+            for (k in 0 until n) {
+                // gain_k · mean_k should equal gain_m · mean_m:  lg_k − lg_m = −d (k first) or +d (k second)
+                var num = 0.0; var den = 0.1   // the 0.1 pulls towards no change
+                for ((i, j, d) in eq) {
+                    if (i == k) { num += lg[j] - d; den += 1 } else if (j == k) { num += lg[i] + d; den += 1 }
+                }
+                lg[k] = num / den
+            }
+        }
+        return DoubleArray(n) { exp(lg[it]).coerceIn(0.4, 2.5) }
     }
 
     /** The finished picture and where it sits within the full 360 × 180 sphere. */
@@ -191,7 +310,7 @@ object Pano {
 
     /** The stitching itself, without Android: frame [n] comes from [load] as ARGB pixels, fw × fh. */
     fun compose(rots: List<FloatArray>, fw: Int, fh: Int, sphere: Boolean, startAz: Double, fLong: Double,
-                progress: (Float) -> Unit = {}, load: (Int) -> IntArray?): Canvas {
+                progress: (Float) -> Unit = {}, gain: DoubleArray? = null, load: (Int) -> IntArray?): Canvas {
         val f = fLong * max(fw, fh)
         val hfov = fov(fw.toDouble(), f); val vfov = fov(fh.toDouble(), f)
         val rad = Math.toDegrees(atan(sqrt((fw * fw + fh * fh).toDouble()) / 2 / f))   // centre-to-corner angle
@@ -234,6 +353,7 @@ object Pano {
         rots.forEachIndexed { n, r ->
             progress(n.toFloat() / rots.size)
             val px = load(n) ?: return@forEachIndexed
+            gain?.getOrNull(n)?.takeIf { abs(it - 1) > 0.02 }?.let { k -> brighten(px, k) }
             val el = els[n]; val yaw = yaws[n]
             // rows and columns this frame can reach
             val j0 = max(0, floor((latT - (el + rad)) * ppd).toInt()); val j1 = min(H - 1, ceil((latT - (el - rad)) * ppd).toInt())
@@ -271,6 +391,12 @@ object Pano {
     }
 
     private fun norm180(a: Double): Double { var x = a % 360; if (x < -180) x += 360; if (x >= 180) x -= 360; return x }
+
+    /** Multiplies a frame's brightness (colours kept, clipped at white). */
+    private fun brighten(px: IntArray, k: Double) {
+        val t = IntArray(256) { min(255, (it * k + 0.5).toInt()) }
+        for (i in px.indices) { val c = px[i]; px[i] = (c and 0xFF000000.toInt()) or (t[c shr 16 and 255] shl 16) or (t[c shr 8 and 255] shl 8) or t[c and 255] }
+    }
 
     private fun bilinear(px: IntArray, w: Int, h: Int, u: Double, v: Double): Int {
         val x0 = u.toInt(); val y0 = v.toInt(); val x1 = min(x0 + 1, w - 1); val y1 = min(y0 + 1, h - 1)

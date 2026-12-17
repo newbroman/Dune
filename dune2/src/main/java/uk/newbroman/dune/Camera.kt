@@ -173,7 +173,9 @@ object Lenses {
         runCatching {
             val b = CaptureRequestOptions.Builder()
             if (macroAf) b.setCaptureRequestOption(CaptureRequest.CONTROL_AF_MODE, CaptureRequest.CONTROL_AF_MODE_MACRO)
-            if (lock) { b.setCaptureRequestOption(CaptureRequest.CONTROL_AE_LOCK, true); b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true) }
+            // colour held steady across the frames; brightness left free (the first frame may face the sun or
+            // a shadow) and evened out when stitching
+            if (lock) b.setCaptureRequestOption(CaptureRequest.CONTROL_AWB_LOCK, true)
             Camera2CameraControl.from(cam.cameraControl).captureRequestOptions = b.build()
         }
     }
@@ -521,6 +523,24 @@ fun CameraScreen(vm: LauncherVM) {
                 }
             }
             if (pano) PanoStatus(pv, mode == SPHERE)
+            if (pano && !pv.active && pv.stitching < 0 && Pano.hasLast(act)) Row(Modifier.fillMaxWidth().padding(top = 6.dp), horizontalArrangement = Arrangement.Center) {
+                TopChip("↻ stitch last again", false) {
+                    pv.stitching = 0f
+                    scope.launch {
+                        val u = runCatching { Pano.restitch(act) { p -> pv.stitching = p } }
+                            .onFailure { act.toast("Couldn't stitch: ${it.message ?: it.javaClass.simpleName}") }.getOrNull()
+                        pv.stitching = -1f
+                        if (u != null) { last = u; Gallery.changed.value++; act.toast("Stitched again · " + Pano.lastLog) }
+                    }
+                }
+                TopChip("share frames", false) {
+                    val u = Pano.shareLast(act)
+                    if (u == null) act.toast("Couldn't save the frames")
+                    else act.tryStart(android.content.Intent.createChooser(android.content.Intent(android.content.Intent.ACTION_SEND)
+                        .setType("application/zip").putExtra(android.content.Intent.EXTRA_STREAM, u)
+                        .addFlags(android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION), "Send the panorama frames"))
+                }
+            }
             Spacer(Modifier.weight(1f))
             // lenses (rear cameras the phone lets apps use) and zoom steps; pinch for anything in between
             if (!pano) {
