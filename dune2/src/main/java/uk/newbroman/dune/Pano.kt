@@ -119,15 +119,12 @@ object Pano {
         var f0 = if (g0 != null) calibrate(rots, gs, sw, sh, fLong) else fLong
         // The motion sensor drifts a degree or two over a 360: nudge each frame until it lines up with its
         // neighbours (the first frame stays put), then measure the lens again on the better-placed frames.
-        if (g0 != null) {
-            rots = refine(rots, gs, sw, sh, f0)
-            f0 = calibrate(rots, gs, sw, sh, f0)
-        }
+        if (g0 != null) rots = refine(rots, gs, sw, sh, f0)
         lastFocal = f0
         // and even out the brightness between frames
         val gain = if (g0 != null) gains(rots, gs, sw, sh, f0) else null
-        lastLog = String.format(Locale.UK, "%d frames %d×%d · lens %.3f (phone said %.3f) · match %.2f · gains %s",
-            shots.size, fw, fh, f0, fLong, lastScore, gain?.joinToString(" ") { String.format(Locale.UK, "%.2f", it) } ?: "-")
+        lastLog = String.format(Locale.UK, "%d frames %d×%d · lens %.3f (phone said %.3f) · match %.2f · %s · gains %s",
+            shots.size, fw, fh, f0, fLong, lastScore, lastRefine, gain?.joinToString(" ") { String.format(Locale.UK, "%.2f", it) } ?: "-")
         keepLast(ctx, shots, sphere, startAz, fLong)
         val c = compose(rots, fw, fh, sphere, startAz, f0, progress, gain) { n ->
             BitmapFactory.decodeFile(shots[n].file.path)?.let { bm ->
@@ -264,13 +261,34 @@ object Pano {
                     moved = false
                     for (axis in 0..2) for (sgn in intArrayOf(1, -1)) {
                         val cand = mul(turn(axis, sgn * step), r[k])
+                        // the sensor is off by a degree or two at most: never move a frame further than that
+                        if (offBy(cand, rots[k]) > MAX_NUDGE) continue
                         val v = score(k, cand)
                         if (v > best + 1e-5) { best = v; r[k] = cand; moved = true }
                     }
                 }
             }
         }
-        return r
+        // keep the result only if the joins agree better overall than the sensor's placing
+        fun total(rs: List<FloatArray>): Double {
+            var t = 0.0; var n = 0
+            for ((i, j) in near) { val (c, m) = pairCorr(rs[i], rs[j], g[i]!!, g[j]!!, w, h, fl); if (m >= 60) { t += c * m; n += m } }
+            return if (n == 0) -2.0 else t / n
+        }
+        val before = total(rots); val after = total(r)
+        lastRefine = String.format(java.util.Locale.UK, "joins %.3f → %.3f", before, after)
+        return if (after > before + 0.005) r else rots
+    }
+
+    @Volatile var lastRefine = ""
+    private const val MAX_NUDGE = 3.0
+
+    /** How far apart two orientations are, in degrees. */
+    private fun offBy(a: FloatArray, b: FloatArray): Double {
+        // trace of a · bᵀ = 1 + 2 cos θ
+        var tr = 0.0
+        for (i in 0..2) for (k in 0..2) tr += a[i * 3 + k] * b[i * 3 + k]
+        return Math.toDegrees(acos(((tr - 1) / 2).coerceIn(-1.0, 1.0)))
     }
 
     /** A turn of [deg] degrees about world axis 0 (east), 1 (north) or 2 (up), row-major. */
