@@ -112,18 +112,24 @@ object Pano {
                 val g = gray(bm); bm.recycle(); g
             }
         }
-        val f0 = small.firstOrNull { it != null }?.let { g0 ->
-            calibrate(shots.map { it.r }, small.map { it?.second }, g0.first.first, g0.first.second, fLong)
-        } ?: fLong
+        val g0 = small.firstOrNull { it != null }
+        val gs = small.map { it?.second }
+        val sw = g0?.first?.first ?: 0; val sh = g0?.first?.second ?: 0
+        var rots = shots.map { it.r }
+        var f0 = if (g0 != null) calibrate(rots, gs, sw, sh, fLong) else fLong
+        // The motion sensor drifts a degree or two over a 360: nudge each frame until it lines up with its
+        // neighbours (the first frame stays put), then measure the lens again on the better-placed frames.
+        if (g0 != null) {
+            rots = refine(rots, gs, sw, sh, f0)
+            f0 = calibrate(rots, gs, sw, sh, f0)
+        }
         lastFocal = f0
         // and even out the brightness between frames
-        val gain = small.firstOrNull { it != null }?.let { g0 ->
-            gains(shots.map { it.r }, small.map { it?.second }, g0.first.first, g0.first.second, f0)
-        }
+        val gain = if (g0 != null) gains(rots, gs, sw, sh, f0) else null
         lastLog = String.format(Locale.UK, "%d frames %d×%d · lens %.3f (phone said %.3f) · match %.2f · gains %s",
             shots.size, fw, fh, f0, fLong, lastScore, gain?.joinToString(" ") { String.format(Locale.UK, "%.2f", it) } ?: "-")
         keepLast(ctx, shots, sphere, startAz, fLong)
-        val c = compose(shots.map { it.r }, fw, fh, sphere, startAz, f0, progress, gain) { n ->
+        val c = compose(rots, fw, fh, sphere, startAz, f0, progress, gain) { n ->
             BitmapFactory.decodeFile(shots[n].file.path)?.let { bm ->
                 if (bm.width != fw || bm.height != fh) { bm.recycle(); null }
                 else IntArray(fw * fh).also { bm.getPixels(it, 0, fw, 0, 0, fw, fh); bm.recycle() }
@@ -229,6 +235,54 @@ object Pano {
 
     /** How well the best lens width lined the frames up (correlation, 1 = perfectly), for the log. */
     @Volatile var lastScore = 0.0
+
+    /**
+     * Small turns to each frame (about the world's axes, coarse then fine) that make its overlaps with its
+     * neighbours agree best. Returns the corrected orientations; frame 0 is the fixed reference.
+     */
+    fun refine(rots: List<FloatArray>, g: List<FloatArray?>, w: Int, h: Int, fl: Double): List<FloatArray> {
+        val r = rots.map { it.copyOf() }.toMutableList()
+        val near = neighbours(rots, g)
+        if (near.isEmpty()) return r
+        val adj = rots.indices.map { k -> near.filter { it.first == k || it.second == k } }
+        fun score(k: Int, rk: FloatArray): Double {
+            var t = 0.0; var n = 0
+            for ((i, j) in adj[k]) {
+                val (c, m) = if (i == k) pairCorr(rk, r[j], g[i]!!, g[j]!!, w, h, fl) else pairCorr(r[i], rk, g[i]!!, g[j]!!, w, h, fl)
+                if (m >= 60) { t += c * m; n += m }
+            }
+            return if (n == 0) -2.0 else t / n
+        }
+        // frames nearest the fixed first one first, so its placement spreads outwards
+        val fwd0 = forward(rots[0])
+        val order = r.indices.filter { it != 0 && g[it] != null && adj[it].isNotEmpty() }.sortedBy { angle(forward(rots[it]), fwd0) }
+        for (step in doubleArrayOf(1.0, 0.5, 0.25, 0.12, 0.06)) repeat(3) {
+            for (k in order) {
+                var best = score(k, r[k])
+                var moved = true; var tries = 0
+                while (moved && tries++ < 8) {
+                    moved = false
+                    for (axis in 0..2) for (sgn in intArrayOf(1, -1)) {
+                        val cand = mul(turn(axis, sgn * step), r[k])
+                        val v = score(k, cand)
+                        if (v > best + 1e-5) { best = v; r[k] = cand; moved = true }
+                    }
+                }
+            }
+        }
+        return r
+    }
+
+    /** A turn of [deg] degrees about world axis 0 (east), 1 (north) or 2 (up), row-major. */
+    private fun turn(axis: Int, deg: Double): FloatArray {
+        val a = Math.toRadians(deg); val c = cos(a).toFloat(); val s = sin(a).toFloat()
+        return when (axis) {
+            0 -> floatArrayOf(1f, 0f, 0f, 0f, c, -s, 0f, s, c)
+            1 -> floatArrayOf(c, 0f, s, 0f, 1f, 0f, -s, 0f, c)
+            else -> floatArrayOf(c, -s, 0f, s, c, 0f, 0f, 0f, 1f)
+        }
+    }
+    private fun mul(a: FloatArray, b: FloatArray) = FloatArray(9) { i -> val r = i / 3; val c = i % 3; a[r * 3] * b[c] + a[r * 3 + 1] * b[3 + c] + a[r * 3 + 2] * b[6 + c] }
 
     /** Pairs of frames that should overlap: the closest ones, not too close to say anything. */
     private fun neighbours(rots: List<FloatArray>, g: List<FloatArray?>): List<Pair<Int, Int>> {
@@ -347,7 +401,7 @@ object Pano {
         for (i in 0 until W) { val a = Math.toRadians(startAz + lonL + (i + .5) / ppd); sinAz[i] = sin(a); cosAz[i] = cos(a) }
         val sinEl = DoubleArray(H); val cosEl = DoubleArray(H)
         for (j in 0 until H) { val e = Math.toRadians(latT - (j + .5) / ppd); sinEl[j] = sin(e); cosEl[j] = cos(e) }
-        val band = 0.012f    // weights this close blend, so joins are soft rather than hard edges
+        val band = 0.025f    // weights this close blend, so joins are soft rather than hard edges
         val cx = (fw - 1) / 2.0; val cy = (fh - 1) / 2.0
 
         rots.forEachIndexed { n, r ->

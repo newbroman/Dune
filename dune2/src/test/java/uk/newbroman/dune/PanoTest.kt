@@ -119,6 +119,30 @@ class PanoTest {
         assertTrue("gains off: ${ratios.map { "%.2f".format(it / mid) }}", ratios.count { abs(it / mid - 1) < 0.1 } >= ratios.size * 0.8)
     }
 
+    @Test fun straightensFramesTheSensorPlacedSlightlyWrong() {
+        val fw = 192; val fh = 256; val f = 0.70
+        val ts = Pano.targets(true, Pano.fov(fw.toDouble(), f * fh), Pano.fov(fh.toDouble(), f * fh))
+        val truth = ts.map { rot(10 + it.yaw, it.pitch) }
+        val g = truth.map { grayFrame(it, fw, fh, f * fh) }
+        // what a drifting sensor reports: up to ±1.5° off in heading and tilt, and a little roll (frame 0 exact)
+        val rnd = java.util.Random(7)
+        val noisy = ts.mapIndexed { i, t -> if (i == 0) truth[0] else rot(10 + t.yaw + (rnd.nextDouble() * 3 - 1.5), t.pitch + (rnd.nextDouble() * 3 - 1.5), rnd.nextDouble() * 2 - 1) }
+        // what shows as steps at the joins: how far each pair of overlapping frames is off relative to each other
+        val pairs = ts.indices.flatMap { i -> ts.indices.filter { j -> j > i && Pano.angle(Pano.forward(truth[i]), Pano.forward(truth[j])) < 60 }.map { i to it } }
+        fun rel(a: FloatArray, b: FloatArray, p: DoubleArray) = Pano.toDevice(b, DoubleArray(3) { k -> a[k * 3] * p[0] + a[k * 3 + 1] * p[1] + a[k * 3 + 2] * p[2] })
+        fun err(rs: List<FloatArray>) = pairs.map { (i, j) ->
+            // a point straight ahead of frame i, seen from frame j, compared with where it really is
+            val d = doubleArrayOf(0.0, 0.0, -1.0)
+            Pano.angle(rel(rs[i], rs[j], d), rel(truth[i], truth[j], d))
+        }.average()
+        val stay = Pano.refine(truth, g, fw, fh, f)
+        println("from truth drifts to %.3f°".format(err(stay)))
+        val fixed = Pano.refine(noisy, g, fw, fh, f)
+        val before = err(noisy); val after = err(fixed)
+        println("joins off by %.2f° → %.2f°".format(before, after))
+        assertTrue("mean error %.2f° → %.2f°".format(before, after), after < before * 0.4 && after < 0.5)
+    }
+
     @Test fun sphereTargetsCoverPoles() {
         val ts = Pano.targets(true, 50.0, 64.0)
         assertTrue(ts.any { it.pitch == 90.0 } && ts.any { it.pitch == -90.0 })
