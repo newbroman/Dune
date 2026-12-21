@@ -33,6 +33,8 @@ class ClaudeHubTest {
     }
 
     @Test fun codeSessionLinks() {
+        assertEquals("https://claude.ai/new", ClaudeProjects.chatUrl(" "))
+        assertEquals("https://claude.ai/new?q=what%27s%20next%3F", ClaudeProjects.chatUrl("what's next?"))
         assertEquals("https://claude.ai/code/new", ClaudeProjects.codeUrl(null, null))
         assertEquals("https://claude.ai/code/new?repo=newbroman%2FDune", ClaudeProjects.codeUrl(" ", "newbroman/Dune"))
         assertEquals("https://claude.ai/code/new?q=fix%20the%20map%20%26%20test%3F&repo=newbroman%2FDune",

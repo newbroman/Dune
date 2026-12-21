@@ -68,6 +68,10 @@ object ClaudeProjects {
 
     private fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
 
+    /** A new chat, with [q] offered as ?q= (not a documented parameter: the app may ignore it, so the text goes on the clipboard too). */
+    fun chatUrl(q: String?): String =
+        "https://claude.ai/new" + (q?.trim()?.takeIf { it.isNotEmpty() }?.let { "?q=" + enc(it) } ?: "")
+
     /**
      * The documented link for a new Claude Code session (support.claude.com › "Open the Claude mobile app with a link"):
      * q prefills the composer, repo is owner/name on your connected GitHub account. Both optional.

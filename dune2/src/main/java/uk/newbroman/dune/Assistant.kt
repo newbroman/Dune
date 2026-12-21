@@ -321,13 +321,14 @@ object Assistant {
     /**
      * A new Claude chat with [q] on the clipboard to paste. (Sharing text to the Claude app drops it into whichever chat
      * is open, and there is no documented link that prefills a chat – only a Claude Code session, see ClaudeHub.code.)
+     * The link carries the text as ?q= as well: undocumented, but harmless where the app ignores it.
      */
     fun askClaude(act: MainActivity, q: String) {
         if (!act.isInstalled(CLAUDE)) { act.toast("Claude isn't installed"); return }
         act.getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("question", q))
-        val ok = act.tryStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new")).setPackage(CLAUDE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        val ok = act.tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(ClaudeProjects.chatUrl(q))).setPackage(CLAUDE).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         if (!ok) act.launchPackage(CLAUDE)
-        act.toast("Question copied – paste it into the new chat")
+        act.toast("Question copied – paste it if the new chat is empty")
     }
     fun askGemini(act: MainActivity, q: String) = shareTo(act, GEMINI, q, "Gemini")
     fun askGoogle(act: MainActivity, q: String) {
