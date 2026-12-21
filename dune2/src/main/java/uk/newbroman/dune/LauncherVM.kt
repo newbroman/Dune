@@ -675,7 +675,15 @@ class LauncherVM(app: Application) : AndroidViewModel(app) {
             var ok = false
             for (i in 0 until 4) { if (Actions.reachable(host, port)) { ok = true; break }; delay(1000) }
             l14Online = ok
-            if (!ok) { l14Step = whyNoL14(host, port); return@launch }
+            if (!ok) {
+                val why = whyNoL14(host, port)
+                // Dune's own test failing isn't proof Termux can't connect: the Tailscale app's split tunnelling may leave Dune out,
+                // a relayed route on mobile data can take longer than Dune waits, and Tailscale inside Termux is never visible to Dune.
+                // So unless the Tailscale app is installed and off, hand over to Termux anyway and keep the warning on screen.
+                if (L14Connect.vpnOn(act) || !ts) { l14Step = "$why  Trying from Termux anyway…"; L14Connect.connect(act, store) }
+                else l14Step = why
+                return@launch
+            }
             l14Step = "L14 answering – opening Termux…"
             L14Connect.connect(act, store); delay(4000); l14Step = null
         }
@@ -696,7 +704,7 @@ class LauncherVM(app: Application) : AndroidViewModel(app) {
             !vpn -> "Tailscale is off on this phone – turn it on above, then Connect again"
             !Regex("^100\\.|\\.ts\\.net$|^[a-z0-9-]+$").containsMatchIn(host) -> "The L14 isn't answering at $host:$port – that isn't a Tailscale address; " +
                 "use the L14's 100.x address (Settings › L14)"
-            else -> "The L14 isn't answering at $host:$port (${Actions.probe(host, port) ?: "it answered on a second try – tap Check"}) – Tailscale is on here, so check the L14 is awake and on Tailscale (and that the address in Settings › L14 is its current one)" +
+            else -> "The L14 isn't answering at $host:$port (${Actions.probe(host, port) ?: "it answered on a second try – tap Check"}) – Tailscale is on here, so check the L14 is awake and on Tailscale, that the Tailscale app's split tunnelling (if you use it) includes Dune, and that the address in Settings › L14 is its current one" +
                 if (store.l14Mac.value.isNotBlank()) " (try Wake)" else ""
         }
     }
