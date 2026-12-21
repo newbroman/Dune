@@ -52,7 +52,33 @@ data class ClaudeProject(val name: String, val link: String, val repo: String?)
 /** A repo's latest commit and build, from GitHub's public API. */
 data class RepoState(val lastCommit: String?, val whenMs: Long, val build: String?)
 
+/** A script to run in Termux on this phone, from the Claude hub. */
+data class PhoneScript(val name: String, val command: String)
+
 object ClaudeProjects {
+    /** One per line:  Name | command.  A line with no "|" is its own name. */
+    fun parseScripts(text: String): List<PhoneScript> = text.lines().mapNotNull { l ->
+        val t = l.trim()
+        if (t.isEmpty() || t.startsWith("#")) return@mapNotNull null
+        val i = t.indexOf('|')
+        val name = (if (i < 0) t else t.substring(0, i)).trim()
+        val cmd = (if (i < 0) t else t.substring(i + 1)).trim()
+        if (name.isEmpty() || cmd.isEmpty()) null else PhoneScript(name, cmd)
+    }
+
+    private fun enc(v: String) = java.net.URLEncoder.encode(v, "UTF-8").replace("+", "%20")
+
+    /**
+     * The documented link for a new Claude Code session (support.claude.com › "Open the Claude mobile app with a link"):
+     * q prefills the composer, repo is owner/name on your connected GitHub account. Both optional.
+     */
+    fun codeUrl(q: String?, repo: String?): String {
+        val parts = listOfNotNull(
+            q?.trim()?.takeIf { it.isNotEmpty() }?.let { "q=" + enc(it) },
+            repo?.trim()?.takeIf { it.isNotEmpty() }?.let { "repo=" + enc(it) })
+        return "https://claude.ai/code/new" + if (parts.isEmpty()) "" else "?" + parts.joinToString("&")
+    }
+
     /** One per line:  Name | claude.ai project link (or its id) | owner/repo (optional). */
     fun parse(text: String): List<ClaudeProject> = text.lines().mapNotNull { l ->
         val p = l.split('|').map { it.trim() }
@@ -109,6 +135,11 @@ object ClaudeHub : Hub {
         else ctx.toast("Add the project's claude.ai link (Edit)")
     }
 
+    /** A new Claude Code (cloud) session, with [q] prefilled and working on [repo] when given. */
+    fun code(ctx: Context, q: String?, repo: String?) {
+        ctx.tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(ClaudeProjects.codeUrl(q, repo))).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK), "Couldn't open Claude Code")
+    }
+
     @Composable override fun Page(vm: LauncherVM, active: Boolean, gestures: NestedScrollConnection) {
         val act = LocalContext.current as MainActivity
         val s = vm.store
@@ -129,19 +160,31 @@ object ClaudeHub : Hub {
                 }
                 // Ask Claude straight away (opens a new chat in the Claude app with this text).
                 Row(Modifier.fillMaxWidth().padding(top = 8.dp).border(1.dp, Faint, RoundedCornerShape(22.dp)).padding(start = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    val send = { if (q.isNotBlank()) { Assistant.askClaude(act, q.trim()); q = "" } }
+                    val asCode = s.claudeAskCode.value
+                    val ask = { t: String -> if (asCode) ClaudeHub.code(act, t, null) else Assistant.askClaude(act, t) }
+                    val send = { if (q.isNotBlank()) { ask(q.trim()); q = "" } }
                     BasicTextField(q, { q = it }, textStyle = TextStyle(color = Fg, fontSize = 16.sp), cursorBrush = SolidColor(Sand),
                         keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                         keyboardActions = KeyboardActions(onSend = { send() }), modifier = Modifier.weight(1f).padding(vertical = 12.dp),
-                        decorationBox = { inner -> Box { if (q.isEmpty()) Text("Ask Claude…", color = Faint, fontSize = 16.sp); inner() } })
-                    Text("🎤", fontSize = 18.sp, modifier = Modifier.combinedClickable { act.listen("Ask Claude") { it?.let { t -> Assistant.askClaude(act, t) } } }.padding(horizontal = 10.dp, vertical = 8.dp))
+                        decorationBox = { inner -> Box { if (q.isEmpty()) Text(if (asCode) "Start a Code session…" else "Ask Claude…", color = Faint, fontSize = 16.sp); inner() } })
+                    // chat: a new chat, your text on the clipboard to paste. code: a new Claude Code session with it prefilled.
+                    Text(if (asCode) "code" else "chat", color = Sand, fontSize = 13.sp, modifier = Modifier.combinedClickable { s.claudeAskCode.set(!asCode) }.padding(horizontal = 8.dp, vertical = 8.dp))
+                    Text("🎤", fontSize = 18.sp, modifier = Modifier.combinedClickable { act.listen(if (asCode) "Start a Code session" else "Ask Claude") { it?.let { t -> ask(t) } } }.padding(horizontal = 10.dp, vertical = 8.dp))
                 }
                 if (editing) {
                     Note("One project per line:  Name | claude.ai project link | GitHub owner/repo (optional). " +
                         "Copy a project's link from claude.ai (open the project › share or the address bar).")
                     OutlinedTextField(s.claudeProjects.value, { s.claudeProjects.set(it) }, minLines = 6,
                         textStyle = TextStyle(fontSize = 13.sp), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
+                    Note("Scripts to run in Termux on this phone, one per line:  Name | command")
+                    OutlinedTextField(s.claudeScripts.value, { s.claudeScripts.set(it) }, minLines = 3,
+                        textStyle = TextStyle(fontSize = 13.sp), modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp))
                 } else if (projects.isEmpty()) Note("No projects yet – tap edit to add them.")
+                val scripts = ClaudeProjects.parseScripts(s.claudeScripts.value)
+                if (scripts.isNotEmpty()) {
+                    Text("ON THIS PHONE", color = Dim, fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
+                    FlowRow { scripts.forEach { sc -> Chip("▶ " + sc.name) { Actions.termux(act, sc.command) } } }
+                }
                 Text("PROJECTS", color = Dim, fontSize = 12.sp, letterSpacing = 2.sp, modifier = Modifier.padding(top = 18.dp, bottom = 4.dp))
             }
             projects.forEachIndexed { i, p -> item(key = "p$i") { ProjectRow(vm, p, openOne == p.name) { openOne = if (openOne == p.name) null else p.name } } }
@@ -167,6 +210,10 @@ private fun ProjectRow(vm: LauncherVM, p: ClaudeProject, open: Boolean, toggle: 
             state?.lastCommit?.let { Text("Last commit: $it", color = Dim, fontSize = 13.sp) }
             FlowRow(Modifier.padding(top = 4.dp)) {
                 Chip("open in Claude") { ClaudeHub.open(act, p) }
+                p.repo?.let { r ->
+                    // Tap: a new Code session on this repo. Hold: say what it should do first.
+                    Chip("code session", onLong = { act.listen("Code session on ${p.name}") { it?.let { t -> ClaudeHub.code(act, t, r) } } }) { ClaudeHub.code(act, null, r) }
+                }
                 Chip("ask about it") {
                     act.listen("Ask about ${p.name}") { it?.let { t -> Assistant.askClaude(act, "About my project \"${p.name}\"" + (p.repo?.let { r -> " (github.com/$r)" } ?: "") + ": $t") } }
                 }

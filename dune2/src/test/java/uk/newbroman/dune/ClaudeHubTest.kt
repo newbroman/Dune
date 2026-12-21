@@ -19,4 +19,23 @@ class ClaudeHubTest {
         assertEquals("newbroman/Newborough_Hydrology", p[1].repo)
         assertNull(p[2].repo)
     }
+
+    @Test fun parsesScripts() {
+        val s = ClaudeProjects.parseScripts("""
+            # phone scripts
+            relay | pcr
+            status | l14 --status | head -5
+            pcr
+            | nothing
+            empty |
+        """.trimIndent())
+        assertEquals(listOf(PhoneScript("relay", "pcr"), PhoneScript("status", "l14 --status | head -5"), PhoneScript("pcr", "pcr")), s)
+    }
+
+    @Test fun codeSessionLinks() {
+        assertEquals("https://claude.ai/code/new", ClaudeProjects.codeUrl(null, null))
+        assertEquals("https://claude.ai/code/new?repo=newbroman%2FDune", ClaudeProjects.codeUrl(" ", "newbroman/Dune"))
+        assertEquals("https://claude.ai/code/new?q=fix%20the%20map%20%26%20test%3F&repo=newbroman%2FDune",
+            ClaudeProjects.codeUrl("fix the map & test?", "newbroman/Dune"))
+    }
 }

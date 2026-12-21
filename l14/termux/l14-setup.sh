@@ -53,6 +53,9 @@ EOF
 
   # ---- packages (stdin closed so a piped run can't be eaten by apt)
   echo "== packages"
+  # A fresh Termux ships older libraries than today's openssh needs ("library libcrypto.so.N not found"): bring it up to date first.
+  pkg update </dev/null >/dev/null 2>&1 || true
+  apt-get -y -o Dpkg::Options::=--force-confold upgrade </dev/null || echo "   (upgrade incomplete – if ssh complains about a missing library, run: pkg upgrade)"
   pkg install -y openssh tmux termux-tools </dev/null || { echo "pkg install failed – try: pkg update, then run this again" >&2; exit 1; }
   pkg install -y mosh </dev/null || echo "   (mosh not installed – ssh will be used)"
   local ts_termux=no

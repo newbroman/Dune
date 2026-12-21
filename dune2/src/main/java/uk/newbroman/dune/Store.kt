@@ -285,6 +285,10 @@ class Store private constructor(ctx: Context) {
     val hubs = Str("hubs", "home,comms,tasks,claude,learn,music,record,connect,house,shop,warren,polska,map,weather")
     /** Claude hub: "Name | claude.ai project link | owner/repo" per line. */
     val claudeProjects = Str("claudeProjects", "Dune | | newbroman/Dune")
+    /** Claude hub: scripts to run in Termux on this phone, "Name | command" per line. */
+    val claudeScripts = Str("claudeScripts", "relay | pcr")
+    /** Claude hub: the Ask box starts a Claude Code session (true) or a chat (false). */
+    val claudeAskCode = Flag("claudeAskCode", false)
     /** Hubs this phone has already been offered (so a new one can be switched on once). */
     val hubsKnown = Str("hubsKnown", "")
     val hubsFix241 = Flag("hubsFix241", false)
