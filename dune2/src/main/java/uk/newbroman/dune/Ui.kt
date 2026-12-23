@@ -500,25 +500,19 @@ internal fun L14Block(vm: LauncherVM) {
     L14Warnings(vm)
     NrgTasks(vm)
     L14Steps(vm)
-    val hasTermius = remember(vm.resumeTick) { act.isInstalled(TERMIUS) }
+    // Day to day: Connect (Tailscale on, test the L14, open the session) and Disconnect (Tailscale off), then your own commands.
+    // SSH, Termius, Wake, set up Termux and keep Termux alive are under the status line's details.
+    val vpn = remember(vm.resumeTick, vm.vpnOn, vm.l14Online) { L14Connect.vpnOn(act) }
     FlowRow {
-        val sc = vm.l14Shortcut
-        // Connect: Tailscale on, the L14 answering, then Termux runs ~/bin/l14 (wake lock, mosh/ssh into tmux)
         Chip("Connect") { vm.connectL14(act as MainActivity) }
-        Chip("SSH") { if (sc != null) vm.launchPinned(sc) else Actions.termux(act, Actions.sshCommand(s)) }
-        if (hasTermius) Chip("Termius") { act.launchPackage(TERMIUS) }
-        if (s.l14Mac.value.isNotBlank()) Chip("Wake") { vm.wakeL14() }
+        if (vpn) Chip("Disconnect") {
+            L14Connect.tailscaleOff(act)
+            (act as MainActivity).lifecycleScope.launch { kotlinx.coroutines.delay(1500); vm.vpnOn = L14Connect.vpnOn(act); vm.checkL14() }
+        }
         parseShortcuts(s.l14Lines.value).forEach { sc ->
             Chip(sc.label) { Actions.termux(act, Actions.sshCommand(s, sc.command)) }
         }
     }
-    var keep by remember { mutableStateOf(false) }
-    Row(Modifier.padding(bottom = 4.dp)) {
-        Text("set up Termux", color = Dim, fontSize = 13.sp, modifier = Modifier.combinedClickable { L14Connect.setup(act, s) }.padding(vertical = 4.dp))
-        Text("  ·  ", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 4.dp))
-        Text("keep Termux alive", color = Dim, fontSize = 13.sp, modifier = Modifier.combinedClickable { keep = true }.padding(vertical = 4.dp))
-    }
-    if (keep) KeepTermuxAliveDialog(vm) { keep = false }
 }
 
 /**
@@ -1638,6 +1632,20 @@ internal fun L14Steps(vm: LauncherVM) {
     val tx = remember(tick) { L14Connect.termuxState(act) }
     LaunchedEffect(tick) { vm.checkL14(force = false) }
     val ok = Color(0xFF7FB77E); val bad = Color(0xFFE0806A)
+    var open by remember { mutableStateOf(false) }
+    val tsGood = hasTs && vpn
+    val txGood = tx == "ready"
+    // The L14 not answering while Tailscale is off is expected, not a second problem to show.
+    val l14Bad = vm.l14Online == false && tsGood
+    Row(Modifier.fillMaxWidth().combinedClickable { open = !open }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        @Composable fun dot(good: Boolean?, label: String) {
+            Text(when (good) { true -> "●"; false -> "○"; null -> "·" }, color = when (good) { true -> ok; false -> bad; null -> Dim }, fontSize = 13.sp)
+            Text(" $label    ", color = if (good == false) Fg else Dim, fontSize = 13.sp)
+        }
+        dot(tsGood, "Tailscale"); dot(if (tsGood) vm.l14Online else null, "L14"); dot(txGood, "Termux")
+        Spacer(Modifier.weight(1f))
+        Text(if (open) "hide" else "details", color = Dim, fontSize = 12.sp)
+    }
     @Composable fun step(good: Boolean?, what: String, why: String, chips: @Composable () -> Unit) {
         Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
             Text(when (good) { true -> "●"; false -> "○"; null -> "·" }, color = when (good) { true -> ok; false -> bad; null -> Dim }, fontSize = 15.sp, modifier = Modifier.width(22.dp))
@@ -1645,22 +1653,21 @@ internal fun L14Steps(vm: LauncherVM) {
         }
         FlowRow(Modifier.padding(start = 22.dp)) { chips() }
     }
-    step(if (hasTs) vpn else false, "Tailscale " + when { !hasTs -> "app not installed"; vpn -> "on"; else -> "off" },
+    if (open || !tsGood) step(if (hasTs) vpn else false, "Tailscale " + when { !hasTs -> "app not installed"; vpn -> "on"; else -> "off" },
         if (hasTs) "the private network between the phone and the L14" else "install it from Play Store and log in once") {
         if (!hasTs) Chip("Get Tailscale") { act.tryStart(Intent(Intent.ACTION_VIEW, android.net.Uri.parse("market://details?id=" + L14Connect.TAILSCALE_APP))) }
         else {
             if (!vpn) Chip("Turn on") { L14Connect.tailscaleOn(act); act.lifecycleScope.launch { repeat(16) { kotlinx.coroutines.delay(500); if (L14Connect.vpnOn(act)) { vm.vpnOn = true; vm.checkL14(); return@launch } }; act.toast("Tailscale didn't come on – open it and switch it on") } }
-            else Chip("Turn off") { L14Connect.tailscaleOff(act); act.lifecycleScope.launch { kotlinx.coroutines.delay(1500); vm.vpnOn = L14Connect.vpnOn(act) } }
             Chip("Open Tailscale") { act.launchPackage(L14Connect.TAILSCALE_APP) }
         }
     }
     val port = s.l14Port.value.trim().ifEmpty { "22" }
-    step(vm.l14Online, "L14 " + when (vm.l14Online) { true -> "answering"; false -> "not answering"; null -> "not checked yet" },
+    if (open || l14Bad) step(vm.l14Online, "L14 " + when (vm.l14Online) { true -> "answering"; false -> "not answering"; null -> "not checked yet" },
         "${s.l14Host.value.trim()} port $port" + if (vm.l14Online == false && !vpn && hasTs) " – turn Tailscale on first" else "") {
         Chip("Check") { vm.checkL14() }
         if (s.l14Mac.value.isNotBlank()) Chip("Wake") { vm.wakeL14() }
     }
-    step(tx == "ready", "Termux " + when (tx) { "missing" -> "not installed"; "play" -> "(Google Play version)"; "ask" -> "needs Dune's permission"; else -> "ready" },
+    if (open || !txGood) step(tx == "ready", "Termux " + when (tx) { "missing" -> "not installed"; "play" -> "(Google Play version)"; "ask" -> "needs Dune's permission"; else -> "ready" },
         when (tx) {
             "missing" -> "install it from F-Droid (the Play Store version can't take commands from Dune)"
             "play" -> "Dune copies each command for you to paste – the F-Droid version runs them itself"
@@ -1678,6 +1685,18 @@ internal fun L14Steps(vm: LauncherVM) {
         }
     }
     vm.l14Step?.let { Text(it, color = Sand, fontSize = 14.sp, modifier = Modifier.padding(top = 4.dp, bottom = 2.dp)) }
-    Text("If a browser page opens while connecting, it's Tailscale asking you to approve the login (Tailscale SSH in “check” mode): approve it, then switch back to Termux.",
-        color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
+    if (open) {
+        // The rarely used ways in, and the help that mattered while setting up.
+        var keep by remember { mutableStateOf(false) }
+        val hasTermius = remember(tick) { act.isInstalled(TERMIUS) }
+        FlowRow(Modifier.padding(start = 22.dp)) {
+            val sc = vm.l14Shortcut
+            Chip("SSH") { if (sc != null) vm.launchPinned(sc) else Actions.termux(act, Actions.sshCommand(s)) }
+            if (hasTermius) Chip("Termius") { act.launchPackage(TERMIUS) }
+            Chip("keep Termux alive") { keep = true }
+        }
+        if (keep) KeepTermuxAliveDialog(vm) { keep = false }
+        Text("If a browser page opens while connecting, it's Tailscale asking you to approve the login (Tailscale SSH in “check” mode): approve it, then switch back to Termux.",
+            color = Dim, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp, bottom = 6.dp))
+    }
 }
