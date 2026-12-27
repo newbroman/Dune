@@ -155,6 +155,9 @@ Tests: `python3 l14/test_phone_care.py` (a pretend phone, the real rclone and rs
 GitHub (Actions › latest run › *Dune-apk*); pushing a tag such as `v1.4` also publishes it as a
 GitHub Release.
 
-The release signing key is not in this repo. Locally it is read from `keystore.properties` and
-`app/dune-release.jks` (both git-ignored); on GitHub from the secrets `DUNE_KEYSTORE_B64` and
-`DUNE_KEYSTORE_PASSWORD`. Builds signed with any other key will not install over an existing Dune.
+The release signing key is not in this repo. Locally, `keystore.properties` in the project root (git-ignored)
+is a link to a copy in a private keys folder outside the repo, and its `storeFile` gives the full path to the
+`.jks` there. On GitHub the build recreates `keystore.properties` and `app/dune-release.jks` from the secrets
+`DUNE_KEYSTORE_B64` and `DUNE_KEYSTORE_PASSWORD`. If the key file is missing the build does not stop: it makes
+an unsigned APK (`*-release-unsigned.apk`), which will not install. Builds signed with any other key will not
+install over an existing Dune.
