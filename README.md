@@ -78,7 +78,8 @@ Set the L14's address in Dune › Settings › L14, then tap *set up Termux* und
 for the L14* in Settings). Dune writes `l14/termux/l14` and `l14-setup.sh` into Termux and runs the setup: it
 installs openssh, tmux, mosh and – unless the Tailscale Android app is on the phone – Tailscale for Termux,
 makes an ssh key, writes `~/.ssh/config` (`Host l14`, keepalives), turns on `allow-external-apps`, and puts
-the key on the L14 if it can reach it. The same by hand, in Termux:
+the key on the L14 if it can reach it. If Termux's packages can't be updated it tries three times, then stops
+and says why; run it again once that's put right. The same by hand, in Termux:
 ```
 curl -fsSL https://raw.githubusercontent.com/newbroman/Dune/main/l14/termux/l14-setup.sh | L14_HOST=<address> bash
 ```

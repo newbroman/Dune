@@ -25,6 +25,37 @@ case "${PREFIX:-}" in *com.termux*) ;; *)
   echo "If you're logged into the L14 over ssh, type exit first, then paste it at Termux's own prompt (~ \$)."
   exit 1 ;;
 esac
+# Do the ssh programs here work? (They don't when a library they need is missing.) Tried by making a throwaway key.
+ssh_works() {
+  local d ok=1
+  d=$(mktemp -d) || return 1
+  ssh -V >/dev/null 2>&1 && ssh-keygen -t ed25519 -N "" -f "$d/k" </dev/null >/dev/null 2>&1 && [ -s "$d/k" ] && ok=0
+  rm -rf "$d"
+  return $ok
+}
+
+# Package lists, then everything up to date: three tries, showing what went wrong each time.
+update_packages() {
+  local try log
+  log=$(mktemp)
+  for try in 1 2 3; do
+    [ "$try" = 1 ] || { echo "   trying again in ${L14_RETRY_WAIT:-10} s ($try of 3)"; sleep "${L14_RETRY_WAIT:-10}"; }
+    # pkg picks a working mirror. apt-get then settles whether the lists really came down: by default apt calls a
+    # failed download a success, and an upgrade against missing lists "succeeds" with nothing to do.
+    pkg update </dev/null >"$log" 2>&1
+    if ! apt-get -o APT::Update::Error-Mode=any update </dev/null >"$log" 2>&1; then
+      echo "   package update failed:"
+      { grep -E '^(E|W|Err):' "$log" || cat "$log"; } | tail -n 6 | sed 's/^/     /'
+      continue
+    fi
+    # dist-upgrade, not upgrade: plain upgrade holds back packages that need new libraries (openssl among them).
+    if apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade </dev/null; then rm -f "$log"; return 0; fi
+    echo "   package upgrade failed (see above)"
+  done
+  rm -f "$log"
+  return 1
+}
+
 main() {
   local BASE="https://raw.githubusercontent.com/newbroman/Dune/main/l14/termux"
   local CONF_DIR="$HOME/.config/dune" CONF="$HOME/.config/dune/l14.conf"
@@ -54,9 +85,17 @@ EOF
   # ---- packages (stdin closed so a piped run can't be eaten by apt)
   echo "== packages"
   # A fresh Termux ships older libraries than today's openssh needs ("library libcrypto.so.N not found"): bring it up to date first.
-  pkg update </dev/null >/dev/null 2>&1 || true
-  # dist-upgrade, not upgrade: plain upgrade holds back packages that need new libraries (openssl among them).
-  apt-get -y -o Dpkg::Options::=--force-confold dist-upgrade </dev/null || echo "   (upgrade incomplete – if ssh complains about a missing library, run: pkg upgrade)"
+  update_packages || {
+    # Already set up (a re-run with no network, say): what's here works, so carry on. Otherwise stop, or the key can't be made.
+    if ssh_works; then echo "   (packages not updated – carrying on with the ones already here)"
+    else
+      echo >&2
+      echo "== STOPPED: Termux's packages couldn't be updated, so the ssh key can't be made yet." >&2
+      echo "   The reason is just above. Check the phone is online and nothing else is installing in Termux," >&2
+      echo "   then run the setup again. If it keeps failing, type  termux-change-repo  and pick another mirror." >&2
+      exit 1
+    fi
+  }
   pkg install -y openssh tmux termux-tools </dev/null || { echo "pkg install failed – try: pkg update, then run this again" >&2; exit 1; }
   pkg install -y mosh </dev/null || echo "   (mosh not installed – ssh will be used)"
   local ts_termux=no
@@ -99,7 +138,11 @@ EOF
   # ---- ssh: a key, and "ssh l14" with keepalives
   if [ ! -f "$HOME/.ssh/id_ed25519" ] && [ ! -f "$HOME/.ssh/id_rsa" ]; then
     echo "== making an ssh key"
-    ssh-keygen -t ed25519 -N "" -f "$HOME/.ssh/id_ed25519" </dev/null >/dev/null
+    if ! ssh-keygen -t ed25519 -N "" -f "$HOME/.ssh/id_ed25519" </dev/null >/dev/null || [ ! -s "$HOME/.ssh/id_ed25519" ]; then
+      echo "== STOPPED: the ssh key couldn't be made (the reason is just above)." >&2
+      echo "   If it names a missing library, type  pkg upgrade -y  and then run the setup again." >&2
+      exit 1
+    fi
   fi
   local sc="$HOME/.ssh/config" tmp
   touch "$sc"; chmod 600 "$sc"
