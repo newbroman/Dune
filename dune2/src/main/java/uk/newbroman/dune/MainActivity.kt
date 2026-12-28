@@ -99,18 +99,15 @@ class MainActivity : ComponentActivity() {
 
     fun runCmd(cmd: Cmd) { Assistant.run(this, vm, cmd)?.let { vm.assistantReply = it; if (vm.screen == Screen.DRIVE) Speaker.speak(this, it) } }
 
-    // ---------- the Rozmowa page (one WebView kept for the life of the activity, so the chat survives swipes)
+    // ---------- web apps (each page is kept for the life of the activity, so a chat or a round survives swipes)
 
-    private var rozmowaWeb: SpeechWebView? = null
-    fun rozmowa(): SpeechWebView = rozmowaWeb ?: SpeechWebView(this, SpeechWebView.ROZMOWA).also { rozmowaWeb = it }
-    private var clozeWeb: SpeechWebView? = null
-    /** Cloze (the sentence trainer), kept alive like Rozmowa so a round survives swipes. */
-    fun cloze(): SpeechWebView = clozeWeb ?: SpeechWebView(this, SpeechWebView.CLOZE).also { clozeWeb = it }
-    private var wellsWeb: SpeechWebView? = null
+    val rozmowa = WebSlot(this, SpeechWebView.ROZMOWA, "Rozmowa")
+    /** Cloze (the sentence trainer). */
+    val cloze = WebSlot(this, SpeechWebView.CLOZE, "Tongues")
     /** The Newborough well logger, run inside Dune (its readings are kept in Dune's own web storage). */
-    fun wells(): SpeechWebView = wellsWeb ?: SpeechWebView(this, SpeechWebView.WELLS).also { wellsWeb = it }
+    val wells = WebSlot(this, SpeechWebView.WELLS, "The well logger")
     /** The well logger if it has been opened (without loading it just to look). */
-    fun wellsIfOpen(): SpeechWebView? = wellsWeb
+    fun wellsIfOpen(): SpeechWebView? = wells.web
 
     private var pickCallback: ((List<android.net.Uri>) -> Unit)? = null
     private val pickLauncher = registerForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
@@ -151,7 +148,7 @@ class MainActivity : ComponentActivity() {
         return true
     }
 
-    override fun onDestroy() { runCatching { unregisterReceiver(wakeReceiver) }; rozmowaWeb?.destroy(); rozmowaWeb = null; clozeWeb?.destroy(); clozeWeb = null; wellsWeb?.destroy(); wellsWeb = null; super.onDestroy() }
+    override fun onDestroy() { runCatching { unregisterReceiver(wakeReceiver) }; rozmowa.close(); cloze.close(); wells.close(); super.onDestroy() }
 
     // ---------- widgets
 
@@ -407,7 +404,7 @@ class MainActivity : ComponentActivity() {
     /** Web pages kept alive (Rozmowa, Tongues, the well logger) pause while you're in another app. */
     override fun onPause() {
         super.onPause()
-        listOfNotNull(rozmowaWeb, clozeWeb, wellsWeb).forEach { it.view.onPause() }
+        listOfNotNull(rozmowa.web, cloze.web, wells.web).forEach { it.view.onPause() }
     }
 
     override fun onResume() {
@@ -417,8 +414,8 @@ class MainActivity : ComponentActivity() {
         vm.onResume()
         vm.media.listen()   // notification access may have just been granted
         WakeWord.sync(this)   // in the car: start the wake word now Dune is on screen (it can't start from the background)
-        listOfNotNull(rozmowaWeb, wellsWeb).forEach { it.view.onResume() }
+        listOfNotNull(rozmowa.web, wells.web).forEach { it.view.onResume() }
         // Tongues resumes only where it's shown (the Learn hub resumes it itself), so it can't talk from off screen
-        if (vm.screen == Screen.CLOZE) clozeWeb?.view?.onResume()
+        if (vm.screen == Screen.CLOZE) cloze.web?.view?.onResume()
     }
 }

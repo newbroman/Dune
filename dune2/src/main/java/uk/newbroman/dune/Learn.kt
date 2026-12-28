@@ -33,7 +33,6 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import androidx.compose.ui.viewinterop.AndroidView
 import kotlinx.coroutines.delay
 import org.json.JSONObject
 
@@ -71,17 +70,23 @@ object LearnHub : Hub {
         // Tongues only runs while this hub is on screen. Kept alive next door, its hands-free mode used to
         // restart (and re-say the same card) every time the page came back into view – e.g. on any hub switch.
         // Now: away → paused and silent; back → quiet, or a fresh card read aloud if Settings › Learn says so.
-        LaunchedEffect(active, vm.resumeTick) {
-            val v = act.cloze().view
+        LaunchedEffect(active, vm.resumeTick, act.cloze.gen) {
+            val fresh = vm.store.learnSpeakOnOpen.value
+            if (act.cloze.web == null && !(active && fresh)) return@LaunchedEffect   // not opened yet: it starts quiet by itself
+            val w = act.cloze.get(); val v = w.view
             if (!active) { if (vm.screen != Screen.CLOZE) { v.evaluateJavascript(TonguesVoice.HUSH, null); v.onPause() }; return@LaunchedEffect }
             v.evaluateJavascript(TonguesVoice.HUSH, null)
             v.onResume()
-            if (vm.store.learnSpeakOnOpen.value) { delay(400); v.evaluateJavascript(TonguesVoice.FRESH_CARD, null) }
+            if (fresh) {
+                var ready = false   // on the first visit the sentences are still loading
+                repeat(20) { if (!ready) { delay(400); w.eval("typeof deck!=='undefined'&&!!deck") { ready = it == "true" } } }
+                if (ready && act.cloze.web === w) v.evaluateJavascript(TonguesVoice.FRESH_CARD, null)
+            }
         }
         // Read Cloze's progress from the page now and then, for this hub and the Home line.
         LaunchedEffect(active) {
             while (active) {
-                act.cloze().view.evaluateJavascript("localStorage.getItem('cloze.summary')") { r ->
+                act.cloze.web?.eval("localStorage.getItem('cloze.summary')") { r ->
                     if (r != null && r != "null") { prefs.edit().putString("clozeSummary", r).apply(); stats = ClozeStats.parse(r) }
                 }
                 delay(5000)
@@ -114,12 +119,12 @@ object LearnHub : Hub {
                 ClozeStats.NAMES.forEach { (code, name) ->
                     val due = stats?.due?.get(code) ?: 0
                     Chip(name + if (due > 0) " · $due" else "") {
-                        act.cloze().view.evaluateJavascript("location.hash='lang=$code';document.getElementById('lang').value='$code';" +
-                            "document.getElementById('lang').dispatchEvent(new Event('change'))", null)
+                        act.cloze.get().runWhenLoaded("location.hash='lang=$code';document.getElementById('lang').value='$code';" +
+                            "document.getElementById('lang').dispatchEvent(new Event('change'))")
                     }
                 }
             }
-            AndroidView(factory = { act.cloze().detached() }, modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp))
+            DuneWeb(act.cloze, active, Modifier.fillMaxSize().padding(horizontal = 6.dp))
         }
     }
 }
@@ -138,6 +143,6 @@ object TonguesVoice {
 @Composable
 fun ClozeFull() {
     val act = LocalContext.current as MainActivity
-    LaunchedEffect(Unit) { act.cloze().view.onResume() }
-    AndroidView(factory = { act.cloze().detached() }, modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding())
+    LaunchedEffect(act.cloze.gen) { act.cloze.get().view.onResume() }
+    DuneWeb(act.cloze, active = true, modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding())
 }

@@ -197,7 +197,7 @@ fun openWellLogger(vm: LauncherVM, act: MainActivity, well: String? = null, inst
     }
     vm.wellsFrom = vm.currentHub
     vm.screen = Screen.WELLS
-    if (well != null) act.wells().runWhenLoaded("try{switchTab('log');selectWell(${org.json.JSONObject.quote(well.lowercase())})}catch(e){}")
+    if (well != null) act.wells.get().runWhenLoaded("try{switchTab('log');selectWell(${org.json.JSONObject.quote(well.lowercase())})}catch(e){}")
 }
 
 /** The well logger full screen; back returns to the map. */
@@ -209,8 +209,8 @@ fun WellsFull(vm: LauncherVM) {
             Text("← back", color = Dim, fontSize = 14.sp, modifier = Modifier.combinedClickable { vm.back() }.padding(10.dp))
             Text("Well logger", color = Fg, fontSize = 15.sp, modifier = Modifier.weight(1f))
             // ↻ fetches the logger afresh (the web cache only – its saved readings are untouched), so an update arrives at once
-            Text("↻", color = Dim, fontSize = 16.sp, modifier = Modifier.combinedClickable { act.wells().view.apply { clearCache(true); reload() } }.padding(10.dp))
+            Text("↻", color = Dim, fontSize = 16.sp, modifier = Modifier.combinedClickable { act.wells.web?.view?.apply { clearCache(true); reload() } }.padding(10.dp))
         }
-        AndroidView(factory = { act.wells().detached() }, modifier = Modifier.fillMaxSize())
+        DuneWeb(act.wells, active = true, modifier = Modifier.fillMaxSize())
     }
 }

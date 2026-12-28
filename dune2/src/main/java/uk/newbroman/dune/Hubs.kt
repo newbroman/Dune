@@ -410,7 +410,7 @@ object WidgetsHub : Hub {
 
 object RozmowaHub : Hub {
     override val id = "rozmowa"; override val title = "Rozmowa"; override val glyph = "ł"
-    @Composable override fun Page(vm: LauncherVM, active: Boolean, gestures: NestedScrollConnection) = RozmowaPage(vm)
+    @Composable override fun Page(vm: LauncherVM, active: Boolean, gestures: NestedScrollConnection) = RozmowaPage(vm, active)
 }
 
 // ---------------------------------------------------------------- Settings › Hubs

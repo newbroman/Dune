@@ -1421,29 +1421,23 @@ const val HOME_PAGE = 2
 @Composable
 private fun RozmowaFull() {
     val act = LocalContext.current as MainActivity
-    AndroidView(
-        factory = { act.rozmowa().detached() },
-        modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding(),
-    )
+    DuneWeb(act.rozmowa, active = true, modifier = Modifier.fillMaxSize().background(Bg).systemBarsPadding().imePadding())
 }
 
 /** Rozmowa, Martin's Polish conversation app, running inside Dune with the mic and voice working. */
 @Composable
-internal fun RozmowaPage(vm: LauncherVM) {
+internal fun RozmowaPage(vm: LauncherVM, active: Boolean) {
     val act = LocalContext.current as MainActivity
     Column(Modifier.fillMaxSize()) {
         Row(Modifier.fillMaxWidth().padding(start = 24.dp, end = 12.dp, top = 12.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Text("Rozmowa", color = Fg, fontSize = 22.sp, fontWeight = FontWeight.Light)
             Spacer(Modifier.weight(1f))
             Text("reload", color = Dim, fontSize = 13.sp,
-                modifier = Modifier.combinedClickable { act.rozmowa().view.reload() }.padding(10.dp))
+                modifier = Modifier.combinedClickable { act.rozmowa.web?.view?.reload() }.padding(10.dp))
             Text("full screen", color = Dim, fontSize = 13.sp,
                 modifier = Modifier.combinedClickable { vm.screen = Screen.ROZMOWA }.padding(10.dp))
         }
-        AndroidView(
-            factory = { act.rozmowa().detached() },
-            modifier = Modifier.fillMaxSize().padding(horizontal = 6.dp),
-        )
+        DuneWeb(act.rozmowa, active, Modifier.fillMaxSize().padding(horizontal = 6.dp))
     }
 }
 

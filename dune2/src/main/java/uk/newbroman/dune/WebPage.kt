@@ -14,6 +14,7 @@ import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.ViewGroup
+import android.webkit.RenderProcessGoneDetail
 import android.webkit.JavascriptInterface
 import android.webkit.WebResourceRequest
 import android.webkit.WebView
@@ -28,7 +29,7 @@ import java.util.Locale
  * so Dune supplies SpeechRecognition and speechSynthesis itself, backed by Android's own
  * recogniser and text-to-speech, through a small JavaScript shim.
  */
-class SpeechWebView(private val act: MainActivity, private val home: String) {
+class SpeechWebView(private val act: MainActivity, private val home: String, private val onEnded: (SpeechWebView) -> Unit = {}) {
     private val main = Handler(Looper.getMainLooper())
     private var recognizer: SpeechRecognizer? = null
     private var tts: TextToSpeech? = null
@@ -79,6 +80,8 @@ class SpeechWebView(private val act: MainActivity, private val home: String) {
                 whenLoaded.forEach { v.evaluateJavascript(it, null) }; whenLoaded.clear()
                 whenEval.forEach { (c, cb) -> v.evaluateJavascript(c) { cb(it) } }; whenEval.clear()
             }
+            /** Android ended the page's process. Unhandled, that would end Dune too. */
+            override fun onRenderProcessGone(v: WebView, detail: RenderProcessGoneDetail): Boolean { main.post { onEnded(this@SpeechWebView) }; return true }
         }
         loadUrl(home)
         // Android's WebView can keep a page laid out at a stale height after a resize (typically
@@ -92,6 +95,10 @@ class SpeechWebView(private val act: MainActivity, private val home: String) {
             }
         }
     }
+
+    /** True once the page has run any JavaScript, so the process that draws it is there (see [WebSlot]). */
+    var answered = false; private set
+    fun ping() { view.evaluateJavascript("1") { answered = true } }
 
     private var loaded = false
     @Volatile private var onHome = true
@@ -137,7 +144,8 @@ class SpeechWebView(private val act: MainActivity, private val home: String) {
         return view
     }
 
-    private fun js(code: String) { main.post { view.evaluateJavascript(code, null) } }
+    private var closed = false
+    private fun js(code: String) { main.post { if (!closed) view.evaluateJavascript(code, null) } }
     private fun q(s: String) = JSONObject.quote(s)
 
     inner class Bridge {
@@ -225,7 +233,12 @@ class SpeechWebView(private val act: MainActivity, private val home: String) {
         } else if (!ttsReady) pendingSpeech += run else run.run()
     }
 
-    fun destroy() { recognizer?.destroy(); tts?.shutdown(); view.destroy() }
+    fun destroy() {
+        closed = true; main.removeCallbacksAndMessages(null)
+        recognizer?.destroy(); tts?.shutdown()
+        (view.parent as? ViewGroup)?.removeView(view)
+        view.destroy()
+    }
 
     companion object {
         const val ROZMOWA = "https://newbroman.github.io/rozmowa/"
