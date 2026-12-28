@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -76,11 +77,13 @@ fun DuneWeb(slot: WebSlot, active: Boolean, modifier: Modifier = Modifier) {
     Box(modifier) {
         AndroidView(factory = { frame }, modifier = Modifier.fillMaxSize())
         LaunchedEffect(active, slot.gen) {
-            if (!active || (slot.stuck && slot.web == null)) return@LaunchedEffect
+            if (!active) { slot.web?.hidden(frame); return@LaunchedEffect }
+            if (slot.stuck && slot.web == null) return@LaunchedEffect
             val w = slot.get()
             var waited = 0
             while (slot.web === w) {
                 if (w.view.parent !== frame) frame.addView(w.detached())
+                w.shown(frame)
                 if (act.lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
                     if (w.answered) slot.running()
                     else {
@@ -91,6 +94,7 @@ fun DuneWeb(slot: WebSlot, active: Boolean, modifier: Modifier = Modifier) {
                 delay(1000)
             }
         }
+        DisposableEffect(slot) { onDispose { slot.web?.hidden(frame) } }
         if (slot.stuck) Column(Modifier.align(Alignment.Center).background(Bg).padding(16.dp), horizontalAlignment = Alignment.CenterHorizontally) {
             Text("${slot.name} didn't start", color = Fg, fontSize = 16.sp)
             Text("Android hasn't started the part that shows web pages. Nothing saved is lost.", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(vertical = 6.dp))

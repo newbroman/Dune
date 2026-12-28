@@ -96,6 +96,15 @@ class SpeechWebView(private val act: MainActivity, private val home: String, pri
         }
     }
 
+    /** Where the page is on show; null while it's off screen, behind Settings or in another hub (kept by [DuneWeb]). */
+    var shownIn: ViewGroup? = null; private set
+    fun shown(where: ViewGroup) { shownIn = where }
+    /** Off screen from [where] (unless something else has taken the page since): Tongues stops talking. */
+    fun hidden(where: ViewGroup) { if (shownIn === where) { shownIn = null; if (quietOffScreen) tts?.stop() } }
+    // Android closes and reopens Dune's screen when the wallpaper or lock screen picture changes. Tongues then
+    // loaded again next door to where you were, and with its 🔊 on read a phrase out over Settings (Ulefone, 29 Dec 2026).
+    private val quietOffScreen = home == CLOZE
+
     /** True once the page has run any JavaScript, so the process that draws it is there (see [WebSlot]). */
     var answered = false; private set
     fun ping() { view.evaluateJavascript("1") { answered = true } }
@@ -119,7 +128,9 @@ class SpeechWebView(private val act: MainActivity, private val home: String, pri
 
     private fun checkHeight(nudged: Boolean) {
         val v = view
-        if (v.height < 200 || v.parent == null) return
+        // Only for a page on show: the keyboard in Settings resizes the hubs behind it too, and a paused page
+        // never catches up, so it would be reloaded there for nothing.
+        if (v.height < 200 || shownIn == null) return
         val density = v.resources.displayMetrics.density
         v.evaluateJavascript("window.innerHeight") { res ->
             val inner = res?.trim('"')?.toFloatOrNull() ?: return@evaluateJavascript
@@ -207,6 +218,7 @@ class SpeechWebView(private val act: MainActivity, private val home: String, pri
     }
 
     private fun say(id: Int, text: String, lang: String, rate: Float, pitch: Float) {
+        if (quietOffScreen && shownIn == null) { js("window.__duneTTS($id,'error')"); return }
         val run = Runnable {
             val t = tts ?: return@Runnable
             val loc = Locale.forLanguageTag(lang.ifBlank { "pl-PL" })
