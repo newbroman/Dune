@@ -125,7 +125,7 @@ object AppProjectsHub : Hub {
                     if (widgets.isEmpty()) Note("Show a Claude widget here, such as your Play Store reviews: tap below, then choose it in the list Claude opens. Claude's own widgets need Android 12.")
                     val made = remember(vm.resumeTick) { madeWidgets(act) }
                     FlowRow {
-                        made.forEach { (size, info) -> Chip("+ Claude widget, $size") { vm.widgetTarget = "appPage"; act.addWidget(info) } }
+                        made.forEach { (size, info) -> Chip("+ Claude widget, $size") { vm.widgetTarget = "appPage"; act.addWidget(info); vm.widgetTarget = null } }
                         Chip(if (made.isEmpty()) "+ add a widget" else "+ any other widget") { vm.addAppPageWidget() }
                     }
                 }

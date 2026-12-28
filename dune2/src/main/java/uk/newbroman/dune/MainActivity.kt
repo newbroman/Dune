@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
         } else vm.store.addWidget(id, defaultWidgetHeight(this, info))
         vm.widgetTarget = null
         pendingWidget = null
-        vm.goHome()
+        if (vm.screen != Screen.HOME) vm.goHome()   // added from a hub page itself: stay on that page
     }
 
     fun removeWidget(id: Int) { widgetHost.deleteAppWidgetId(id); vm.store.dropWidget(id) }
