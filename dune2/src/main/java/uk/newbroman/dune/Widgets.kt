@@ -9,6 +9,8 @@ import android.util.SizeF
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -31,6 +33,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -140,15 +144,46 @@ fun WidgetPickerScreen(vm: LauncherVM) {
 /** One app widget, sized to the screen width and [heightDp]. */
 @Composable
 fun HostedWidget(act: MainActivity, id: Int, info: AppWidgetProviderInfo, heightDp: Int) {
+    var host by remember(id) { mutableStateOf<android.view.View?>(null) }
     AndroidView(
-        factory = { c -> act.widgetHost.createView(c, id, info).apply { setAppWidget(id, info) } },
+        factory = { c -> act.widgetHost.createView(c, id, info).apply { setAppWidget(id, info) }.also { host = it } },
         update = { v ->
             val wDp = (act.resources.displayMetrics.widthPixels / act.resources.displayMetrics.density - 48).toInt()
             if (android.os.Build.VERSION.SDK_INT >= 31) v.updateAppWidgetSize(Bundle(), listOf(SizeF(wDp.toFloat(), heightDp.toFloat())))
             else @Suppress("DEPRECATION") v.updateAppWidgetSize(null, wDp, heightDp, wDp, heightDp)
         },
-        modifier = Modifier.fillMaxWidth().height(heightDp.dp).padding(vertical = 4.dp),
+        modifier = Modifier.fillMaxWidth().height(heightDp.dp).padding(vertical = 4.dp).widgetListScroll { host },
     )
+}
+
+/**
+ * Lets a list inside a widget scroll. The page around it would otherwise take every up or down swipe first, so when a
+ * swipe starts on a list that can still move that way, the widget is given the rest of it just before the page would
+ * claim it. Anything else (sideways swipes, a list already at its end) still moves the page or changes hub.
+ */
+private fun Modifier.widgetListScroll(view: () -> android.view.View?) = pointerInput(Unit) {
+    awaitEachGesture {
+        val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+        val claimAt = viewConfiguration.touchSlop * 0.7f
+        while (true) {
+            val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
+            if (!c.pressed) break
+            val d = c.position - down.position
+            if (maxOf(kotlin.math.abs(d.x), kotlin.math.abs(d.y)) < claimAt) continue
+            val v = view()
+            if (v != null && kotlin.math.abs(d.y) > kotlin.math.abs(d.x) &&
+                listUnder(v, down.position.x, down.position.y, if (d.y < 0) 1 else -1)) v.parent?.requestDisallowInterceptTouchEvent(true)
+            break
+        }
+    }
+}
+
+/** Whether something inside [v] at ([x], [y]) can scroll: [dir] 1 towards its end, -1 towards its start. */
+private fun listUnder(v: android.view.View, x: Float, y: Float, dir: Int): Boolean {
+    if (v.visibility != android.view.View.VISIBLE || x < 0 || y < 0 || x >= v.width || y >= v.height) return false
+    if (v.canScrollVertically(dir)) return true
+    if (v !is android.view.ViewGroup) return false
+    return (0 until v.childCount).any { i -> v.getChildAt(i).let { listUnder(it, x + v.scrollX - it.left, y + v.scrollY - it.top, dir) } }
 }
 
 const val WEAWOW = "com.weawow"

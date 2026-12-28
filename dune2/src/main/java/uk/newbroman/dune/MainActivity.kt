@@ -212,7 +212,9 @@ class MainActivity : ComponentActivity() {
             vm.store.weatherWidget.set("$id:${defaultWidgetHeight(this, info).coerceAtLeast(120)}")
         } else if (setting != null) {
             val list = setting.value.split(',').filter { it.isNotBlank() }
-            setting.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
+            // Claude's large widgets hold a list, so they start tall.
+            val large = info.provider.className.endsWith(".LargeMadeWidgetProvider")
+            setting.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(if (large) 420 else 200)}").joinToString(","))
         } else vm.store.addWidget(id, defaultWidgetHeight(this, info))
         vm.widgetTarget = null
         pendingWidget = null
