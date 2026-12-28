@@ -71,7 +71,7 @@ object Backup {
     }
 
     /** Home-screen widget ids only mean something on the phone that made them. */
-    private val NOT_RESTORED = setOf("widgets", "weatherWidget", "weatherPage", "appWidgets")
+    private val NOT_RESTORED = setOf("widgets", "weatherWidget", "weatherPage", "appWidgets", "claudeWidgets", "claudeUsageAdded")
 
     /** A new file in Downloads/Dune to write the backup into, streamed (map layers can be large). */
     private fun newDownload(ctx: Context, name: String): Pair<Uri, java.io.OutputStream> {

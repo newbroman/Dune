@@ -177,6 +177,15 @@ class MainActivity : ComponentActivity() {
             .putExtra(AppWidgetManager.EXTRA_APPWIDGET_PROVIDER, info.provider))
     }
 
+    /** Adds a widget that has no chooser of its own to a hub page, only if Android already lets Dune show widgets; false if it doesn't. */
+    fun addWidgetIfAllowed(info: AppWidgetProviderInfo, target: String): Boolean {
+        val id = widgetHost.allocateAppWidgetId()
+        if (!AppWidgetManager.getInstance(this).bindAppWidgetIdIfAllowed(id, info.provider)) { widgetHost.deleteAppWidgetId(id); return false }
+        pendingTarget = target
+        place(id, info)
+        return true
+    }
+
     private fun configureOrPlace(id: Int, info: AppWidgetProviderInfo) {
         if (info.configure != null) {
             try {
@@ -191,16 +200,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun place(id: Int, info: AppWidgetProviderInfo) {
+        val setting = when (pendingTarget) {
+            "weatherPage" -> vm.store.weatherPage
+            "appPage" -> vm.store.appWidgets
+            "claudePage" -> vm.store.claudeWidgets
+            else -> null
+        }
         if (pendingTarget == "weather") {
             // Replace whatever was in the weather spot.
             vm.store.weatherWidget.value.substringBefore(':').toIntOrNull()?.let { runCatching { widgetHost.deleteAppWidgetId(it) } }
             vm.store.weatherWidget.set("$id:${defaultWidgetHeight(this, info).coerceAtLeast(120)}")
-        } else if (pendingTarget == "weatherPage") {
-            val list = vm.store.weatherPage.value.split(',').filter { it.isNotBlank() }
-            vm.store.weatherPage.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
-        } else if (pendingTarget == "appPage") {
-            val list = vm.store.appWidgets.value.split(',').filter { it.isNotBlank() }
-            vm.store.appWidgets.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
+        } else if (setting != null) {
+            val list = setting.value.split(',').filter { it.isNotBlank() }
+            setting.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
         } else vm.store.addWidget(id, defaultWidgetHeight(this, info))
         vm.widgetTarget = null
         pendingWidget = null

@@ -152,9 +152,22 @@ object ClaudeHub : Hub {
         var q by rememberSaveable { mutableStateOf("") }
         var openOne by remember { mutableStateOf<String?>(null) }
 
+        // Claude's own usage widget: put here once, if Android already lets Dune show widgets; otherwise (or if removed) there's a button.
+        val usage = remember(vm.resumeTick) {
+            android.appwidget.AppWidgetManager.getInstance(act).installedProviders.firstOrNull { it.provider.packageName == CLAUDE && it.provider.className.endsWith(".UsageWidgetReceiver") }
+        }
+        val noWidgets = placedWidgets(s.claudeWidgets).isEmpty()
+        androidx.compose.runtime.LaunchedEffect(active, usage) {
+            if (active && usage != null && noWidgets && !s.claudeUsageAdded.value && act.addWidgetIfAllowed(usage, "claudePage")) s.claudeUsageAdded.set(true)
+        }
+
         HubPage("Claude", gestures, trailing = {
             Text(if (editing) "done" else "edit", color = Dim, fontSize = 14.sp, modifier = Modifier.combinedClickable { editing = !editing }.padding(8.dp))
         }) {
+            pageWidgets(act, s.claudeWidgets, editing)
+            if (usage != null && noWidgets) item(key = "usage") {
+                FlowRow { Chip("+ Claude usage") { vm.widgetTarget = "claudePage"; act.addWidget(usage); vm.widgetTarget = null } }
+            }
             item {
                 FlowRow {
                     Chip("✳ Claude") { if (!act.isInstalled(CLAUDE)) act.tryStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://claude.ai/new"))) else launchPkg(vm, CLAUDE) }

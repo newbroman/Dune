@@ -152,3 +152,26 @@ fun HostedWidget(act: MainActivity, id: Int, info: AppWidgetProviderInfo, height
 }
 
 const val WEAWOW = "com.weawow"
+
+/** A hub page's own widgets, from a setting holding "id:heightDp" separated by commas. */
+fun placedWidgets(setting: Store.Str): List<PlacedWidget> = setting.value.split(',').mapNotNull { e ->
+    e.split(':').let { p -> p[0].toIntOrNull()?.let { PlacedWidget(it, p.getOrNull(1)?.toIntOrNull() ?: 200) } }
+}
+
+/** Shows a hub page's own widgets, with taller / shorter / remove while [editing]. */
+fun androidx.compose.foundation.lazy.LazyListScope.pageWidgets(act: MainActivity, setting: Store.Str, editing: Boolean) {
+    placedWidgets(setting).forEach { w ->
+        item(key = "w${w.id}") {
+            Column(Modifier.padding(top = 8.dp)) {
+                val info = remember(w.id) { AppWidgetManager.getInstance(act).getAppWidgetInfo(w.id) }
+                if (info != null) HostedWidget(act, w.id, info, w.heightDp)
+                else Note("This widget is no longer available – tap edit to remove it.")
+                if (editing) Row {
+                    MapAction("taller") { act.editPageWidget(setting, w.id, 40) }
+                    MapAction("shorter") { act.editPageWidget(setting, w.id, -40) }
+                    MapAction("remove") { act.editPageWidget(setting, w.id, null) }
+                }
+            }
+        }
+    }
+}

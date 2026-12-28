@@ -18,5 +18,10 @@ class AppProjectsTest {
         assertNull(AppLinks.add(one, AppLink("plain", "http://claude.ai/chat/b")))
         assertEquals(2, AppLinks.parse(AppLinks.add(one, AppLink("b", "https://claude.ai/chat/b"))!!).size)
     }
+    @Test fun savesWhatItReads() {
+        val l = listOf(AppLink("Apps", "https://claude.ai/chat/a"), AppLink("Reviews", "https://claude.ai/artifact/b"))
+        assertEquals(l, AppLinks.parse(AppLinks.format(l)))
+        assertEquals("", AppLinks.format(emptyList()))
+    }
     @Test fun hubIsRegistered() { assertTrue(Hubs.byId("appprojects") === AppProjectsHub) }
 }

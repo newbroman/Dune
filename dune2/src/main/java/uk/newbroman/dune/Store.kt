@@ -289,6 +289,9 @@ class Store private constructor(ctx: Context) {
     val appLinks = Str("appLinks", "")
     /** App projects hub: its widgets, "id:heightDp" separated by commas. */
     val appWidgets = Str("appWidgets", "")
+    /** Claude hub: its widgets, "id:heightDp" separated by commas; and whether Claude's usage widget has been put there once. */
+    val claudeWidgets = Str("claudeWidgets", "")
+    val claudeUsageAdded = Flag("claudeUsageAdded", false)
     /** Claude hub: scripts to run in Termux on this phone, "Name | command" per line. */
     val claudeScripts = Str("claudeScripts", "relay | pcr")
     /** Claude hub: the Ask box starts a Claude Code session (true) or a chat (false). */
