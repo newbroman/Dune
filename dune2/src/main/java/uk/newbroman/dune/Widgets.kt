@@ -84,7 +84,7 @@ fun WidgetsBlock(vm: LauncherVM) {
                 Text(l, color = Sand, fontSize = 18.sp, modifier = Modifier.combinedClickable(onClick = f).padding(horizontal = 10.dp, vertical = 4.dp))
             }
         }
-        HostedWidget(act, w.id, info, w.heightDp)
+        HostedWidget(act, w.id, info, w.heightDp) { editing = true }
         }
     } }
 }
@@ -143,7 +143,8 @@ fun WidgetPickerScreen(vm: LauncherVM) {
 
 /** One app widget, sized to the screen width and [heightDp]. */
 @Composable
-fun HostedWidget(act: MainActivity, id: Int, info: AppWidgetProviderInfo, heightDp: Int) {
+fun HostedWidget(act: MainActivity, id: Int, info: AppWidgetProviderInfo, heightDp: Int, onHold: (() -> Unit)? = null) {
+    val hold by androidx.compose.runtime.rememberUpdatedState(onHold)
     var host by remember(id) { mutableStateOf<android.view.View?>(null) }
     AndroidView(
         factory = { c -> act.widgetHost.createView(c, id, info).apply { setAppWidget(id, info) }.also { host = it } },
@@ -152,7 +153,7 @@ fun HostedWidget(act: MainActivity, id: Int, info: AppWidgetProviderInfo, height
             if (android.os.Build.VERSION.SDK_INT >= 31) v.updateAppWidgetSize(Bundle(), listOf(SizeF(wDp.toFloat(), heightDp.toFloat())))
             else @Suppress("DEPRECATION") v.updateAppWidgetSize(null, wDp, heightDp, wDp, heightDp)
         },
-        modifier = Modifier.fillMaxWidth().height(heightDp.dp).padding(vertical = 4.dp).widgetListScroll { host },
+        modifier = Modifier.fillMaxWidth().height(heightDp.dp).padding(vertical = 4.dp).widgetTouch({ host }) { hold },
     )
 }
 
@@ -160,20 +161,38 @@ fun HostedWidget(act: MainActivity, id: Int, info: AppWidgetProviderInfo, height
  * Lets a list inside a widget scroll. The page around it would otherwise take every up or down swipe first, so when a
  * swipe starts on a list that can still move that way, the widget is given the rest of it just before the page would
  * claim it. Anything else (sideways swipes, a list already at its end) still moves the page or changes hub.
+ * Press and hold gives [hold] (the widget's menu), and the widget then ignores that touch; a plain tap goes to the widget.
  */
-private fun Modifier.widgetListScroll(view: () -> android.view.View?) = pointerInput(Unit) {
+private fun Modifier.widgetTouch(view: () -> android.view.View?, hold: () -> (() -> Unit)?) = pointerInput(Unit) {
     awaitEachGesture {
         val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
         val claimAt = viewConfiguration.touchSlop * 0.7f
-        while (true) {
-            val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: break
-            if (!c.pressed) break
-            val d = c.position - down.position
-            if (maxOf(kotlin.math.abs(d.x), kotlin.math.abs(d.y)) < claimAt) continue
+        /** How far the finger has gone once it has moved; null if it was lifted first. */
+        suspend fun androidx.compose.ui.input.pointer.AwaitPointerEventScope.moved(): androidx.compose.ui.geometry.Offset? {
+            while (true) {
+                val c = awaitPointerEvent(PointerEventPass.Initial).changes.firstOrNull { it.id == down.id } ?: return null
+                if (!c.pressed) return null
+                val d = c.position - down.position
+                if (maxOf(kotlin.math.abs(d.x), kotlin.math.abs(d.y)) >= claimAt) return d
+            }
+        }
+        var held = true
+        var d: androidx.compose.ui.geometry.Offset? = null
+        withTimeoutOrNull(viewConfiguration.longPressTimeoutMillis) { d = moved(); held = false }
+        if (held) {
+            val menu = hold()
+            if (menu != null) {
+                menu()
+                // the rest of this touch is ours, so the widget doesn't also open something when the finger lifts
+                do { val e = awaitPointerEvent(PointerEventPass.Initial); e.changes.forEach { it.consume() } } while (e.changes.any { it.pressed })
+                return@awaitEachGesture
+            }
+            d = moved()
+        }
+        d?.let { d ->
             val v = view()
             if (v != null && kotlin.math.abs(d.y) > kotlin.math.abs(d.x) &&
                 listUnder(v, down.position.x, down.position.y, if (d.y < 0) 1 else -1)) v.parent?.requestDisallowInterceptTouchEvent(true)
-            break
         }
     }
 }
@@ -199,7 +218,19 @@ fun androidx.compose.foundation.lazy.LazyListScope.pageWidgets(act: MainActivity
         item(key = "w${w.id}") {
             Column(Modifier.padding(top = 8.dp)) {
                 val info = remember(w.id) { AppWidgetManager.getInstance(act).getAppWidgetInfo(w.id) }
-                if (info != null) HostedWidget(act, w.id, info, w.heightDp)
+                var menu by remember { mutableStateOf(false) }
+                if (info != null) androidx.compose.foundation.layout.Box {
+                    HostedWidget(act, w.id, info, w.heightDp) { menu = true }
+                    // taller and shorter leave the menu open, so you can tap them again
+                    DuneMenu(menu, onDismissRequest = { menu = false }) {
+                        fun row(label: String, close: Boolean = true, go: () -> Unit) = Pair(label) { if (close) menu = false; go() }
+                        listOf(row("taller", false) { act.editPageWidget(setting, w.id, 40) }, row("shorter", false) { act.editPageWidget(setting, w.id, -40) },
+                            row("move up") { act.movePageWidget(setting, w.id, -1) }, row("move down") { act.movePageWidget(setting, w.id, 1) },
+                            row("remove") { act.editPageWidget(setting, w.id, null) }).forEach { (label, go) ->
+                            androidx.compose.material3.DropdownMenuItem(text = { Text(label) }, onClick = go)
+                        }
+                    }
+                }
                 else Note("This widget is no longer available – tap edit to remove it.")
                 if (editing) Row {
                     MapAction("taller") { act.editPageWidget(setting, w.id, 40) }

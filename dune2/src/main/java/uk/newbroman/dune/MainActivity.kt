@@ -225,6 +225,14 @@ class MainActivity : ComponentActivity() {
 
     fun editWeatherPage(id: Int, by: Int?) = editPageWidget(vm.store.weatherPage, id, by)
 
+    /** A hub's own widgets: move one up (-1) or down (1). */
+    fun movePageWidget(setting: Store.Str, id: Int, by: Int) {
+        val l = setting.value.split(',').filter { it.isNotBlank() }.toMutableList()
+        val i = l.indexOfFirst { it.substringBefore(':') == id.toString() }; val j = i + by
+        if (i < 0 || j !in l.indices) return
+        l.add(j, l.removeAt(i)); setting.set(l.joinToString(","))
+    }
+
     /** A hub's own widgets ([setting] holds "id:heightDp,…"): remove one, or change its height by [by] dp. */
     fun editPageWidget(setting: Store.Str, id: Int, by: Int?) {
         val list = setting.value.split(',').filter { it.isNotBlank() }
