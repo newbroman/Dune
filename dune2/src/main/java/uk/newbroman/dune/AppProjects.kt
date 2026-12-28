@@ -72,6 +72,12 @@ object AppProjectsHub : Hub {
     override fun search(ctx: Context, vm: LauncherVM, q: String): List<Pair<String, () -> Unit>> =
         AppLinks.parse(vm.store.appLinks.value).filter { Find.matches(it.name, q) }.take(4).map { l -> ("▶ " + l.name) to { open(ctx, l.url) } }
 
+    /** The widgets you made with Claude, wide and large: the Claude app then asks which one to show. Empty if it doesn't offer them. */
+    private fun madeWidgets(act: MainActivity) = AppWidgetManager.getInstance(act).installedProviders
+        .filter { it.provider.packageName == CLAUDE }
+        .mapNotNull { p -> when (p.provider.shortClassName.substringAfterLast('.')) { "WideMadeWidgetProvider" -> "wide" to p; "LargeMadeWidgetProvider" -> "large" to p; else -> null } }
+        .sortedByDescending { it.first }
+
     // claude.ai links open in the Claude app when it's installed.
     private fun open(ctx: Context, url: String) { ctx.tryStart(Intent(Intent.ACTION_VIEW, Uri.parse(url)), "Couldn't open that link") }
 
@@ -116,8 +122,12 @@ object AppProjectsHub : Hub {
             }
             if (widgets.isEmpty() || editing) item(key = "add") {
                 Column(Modifier.padding(top = 8.dp)) {
-                    if (widgets.isEmpty()) Note("Show a Claude widget here, such as your Play Store reviews: tap below, pick Claude's “Widget”, then choose it from the list. Claude's own widgets need Android 12.")
-                    FlowRow { Chip("+ add a widget") { vm.addAppPageWidget() } }
+                    if (widgets.isEmpty()) Note("Show a Claude widget here, such as your Play Store reviews: tap below, then choose it in the list Claude opens. Claude's own widgets need Android 12.")
+                    val made = remember(vm.resumeTick) { madeWidgets(act) }
+                    FlowRow {
+                        made.forEach { (size, info) -> Chip("+ Claude widget, $size") { vm.widgetTarget = "appPage"; act.addWidget(info) } }
+                        Chip(if (made.isEmpty()) "+ add a widget" else "+ any other widget") { vm.addAppPageWidget() }
+                    }
                 }
             }
             if (editing) item(key = "edit") {

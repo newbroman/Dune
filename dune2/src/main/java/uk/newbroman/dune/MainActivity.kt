@@ -163,7 +163,11 @@ class MainActivity : ComponentActivity() {
         else { widgetHost.deleteAppWidgetId(p.first); pendingWidget = null }
     }
 
+    /** Where the widget being added goes. Kept from the start: Home or an app switch while its own chooser is open clears vm.widgetTarget. */
+    private var pendingTarget: String? = null
+
     fun addWidget(info: AppWidgetProviderInfo) {
+        pendingTarget = vm.widgetTarget
         val id = widgetHost.allocateAppWidgetId()
         pendingWidget = id to info
         val mgr = AppWidgetManager.getInstance(this)
@@ -176,7 +180,10 @@ class MainActivity : ComponentActivity() {
     private fun configureOrPlace(id: Int, info: AppWidgetProviderInfo) {
         if (info.configure != null) {
             try {
-                widgetHost.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIGURE, null)
+                // Android 14 on: the chooser belongs to the other app, so Dune has to say that it may open.
+                val opts = if (android.os.Build.VERSION.SDK_INT >= 34) android.app.ActivityOptions.makeBasic()
+                    .setPendingIntentBackgroundActivityStartMode(android.app.ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED).toBundle() else null
+                widgetHost.startAppWidgetConfigureActivityForResult(this, id, 0, REQ_CONFIGURE, opts)
                 return
             } catch (e: Exception) { /* fall through and place it unconfigured */ }
         }
@@ -184,14 +191,14 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun place(id: Int, info: AppWidgetProviderInfo) {
-        if (vm.widgetTarget == "weather") {
+        if (pendingTarget == "weather") {
             // Replace whatever was in the weather spot.
             vm.store.weatherWidget.value.substringBefore(':').toIntOrNull()?.let { runCatching { widgetHost.deleteAppWidgetId(it) } }
             vm.store.weatherWidget.set("$id:${defaultWidgetHeight(this, info).coerceAtLeast(120)}")
-        } else if (vm.widgetTarget == "weatherPage") {
+        } else if (pendingTarget == "weatherPage") {
             val list = vm.store.weatherPage.value.split(',').filter { it.isNotBlank() }
             vm.store.weatherPage.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
-        } else if (vm.widgetTarget == "appPage") {
+        } else if (pendingTarget == "appPage") {
             val list = vm.store.appWidgets.value.split(',').filter { it.isNotBlank() }
             vm.store.appWidgets.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
         } else vm.store.addWidget(id, defaultWidgetHeight(this, info))
@@ -234,7 +241,7 @@ class MainActivity : ComponentActivity() {
         if (requestCode != REQ_CONFIGURE) return
         val p = pendingWidget ?: return
         if (resultCode == RESULT_OK) place(p.first, p.second)
-        else { widgetHost.deleteAppWidgetId(p.first); pendingWidget = null }
+        else { widgetHost.deleteAppWidgetId(p.first); pendingWidget = null; toast("Widget not added – nothing was chosen in ${p.second.loadLabel(packageManager)}") }
     }
 
     override fun onStart() { super.onStart(); runCatching { widgetHost.startListening() } }
