@@ -586,6 +586,8 @@ class LauncherVM(app: Application) : AndroidViewModel(app) {
     fun chooseWeatherWidget() { widgetTarget = "weather"; screen = Screen.WIDGET_PICK }
     fun addWeatherPageWidget() { widgetTarget = "weatherPage"; screen = Screen.WIDGET_PICK }
 
+    fun addAppPageWidget() { widgetTarget = "appPage"; screen = Screen.WIDGET_PICK }
+
     fun goHome() {
         val wasHome = screen == Screen.HOME
         if (screen == Screen.SETTINGS) afterSettings()

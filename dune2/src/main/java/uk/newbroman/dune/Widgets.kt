@@ -104,6 +104,8 @@ fun WidgetPickerScreen(vm: LauncherVM) {
             .let { all ->
                 // Choosing the weather widget: show only Weawow's widgets (if it has any).
                 if (vm.widgetTarget?.startsWith("weather") == true) all.filter { it.first.provider.packageName == WEAWOW || it.third.equals("weawow", true) }.ifEmpty { all }
+                // The App projects page is mainly for Claude's widgets: those first.
+                else if (vm.widgetTarget == "appPage") all.sortedBy { it.first.provider.packageName != CLAUDE }
                 else all
             }
     }

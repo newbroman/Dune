@@ -282,9 +282,13 @@ class Store private constructor(ctx: Context) {
     fun deleteNote(id: Long) = saveNotes(notes.filterNot { it.id == id })
 
     // Hubs: which are switched on, in order ("home" is always first)
-    val hubs = Str("hubs", "home,comms,tasks,claude,learn,music,record,connect,house,shop,warren,polska,map,weather")
+    val hubs = Str("hubs", "home,comms,tasks,claude,appprojects,learn,music,record,connect,house,shop,warren,polska,map,weather")
     /** Claude hub: "Name | claude.ai project link | owner/repo" per line. */
     val claudeProjects = Str("claudeProjects", "Dune | | newbroman/Dune")
+    /** App projects hub: "Name | https link" per line (Claude chats and pages). Kept on the phone only. */
+    val appLinks = Str("appLinks", "")
+    /** App projects hub: its widgets, "id:heightDp" separated by commas. */
+    val appWidgets = Str("appWidgets", "")
     /** Claude hub: scripts to run in Termux on this phone, "Name | command" per line. */
     val claudeScripts = Str("claudeScripts", "relay | pcr")
     /** Claude hub: the Ask box starts a Claude Code session (true) or a chat (false). */

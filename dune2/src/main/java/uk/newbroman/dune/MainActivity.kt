@@ -191,6 +191,9 @@ class MainActivity : ComponentActivity() {
         } else if (vm.widgetTarget == "weatherPage") {
             val list = vm.store.weatherPage.value.split(',').filter { it.isNotBlank() }
             vm.store.weatherPage.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
+        } else if (vm.widgetTarget == "appPage") {
+            val list = vm.store.appWidgets.value.split(',').filter { it.isNotBlank() }
+            vm.store.appWidgets.set((list + "$id:${defaultWidgetHeight(this, info).coerceAtLeast(200)}").joinToString(","))
         } else vm.store.addWidget(id, defaultWidgetHeight(this, info))
         vm.widgetTarget = null
         pendingWidget = null
@@ -199,10 +202,12 @@ class MainActivity : ComponentActivity() {
 
     fun removeWidget(id: Int) { widgetHost.deleteAppWidgetId(id); vm.store.dropWidget(id) }
 
-    /** Weather page: remove a widget, or change its height by [by] dp. */
-    fun editWeatherPage(id: Int, by: Int?) {
-        val list = vm.store.weatherPage.value.split(',').filter { it.isNotBlank() }
-        vm.store.weatherPage.set(list.mapNotNull { e ->
+    fun editWeatherPage(id: Int, by: Int?) = editPageWidget(vm.store.weatherPage, id, by)
+
+    /** A hub's own widgets ([setting] holds "id:heightDp,…"): remove one, or change its height by [by] dp. */
+    fun editPageWidget(setting: Store.Str, id: Int, by: Int?) {
+        val list = setting.value.split(',').filter { it.isNotBlank() }
+        setting.set(list.mapNotNull { e ->
             val (i, h) = e.split(':').let { (it[0].toIntOrNull() ?: -1) to (it.getOrNull(1)?.toIntOrNull() ?: 200) }
             when {
                 i != id -> e
