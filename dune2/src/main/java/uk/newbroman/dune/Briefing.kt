@@ -24,7 +24,8 @@ object Brief : Cmd()
  * The daily briefing: weather, today's calendar, reminders due today, open tasks and messages since last
  * night – said aloud. Ask for it any time ("good morning", "brief me", "what do I need to know today"), or
  * have it ready each morning: Settings › Dune AI › Morning briefing puts up a notification at that time,
- * and tapping it reads the briefing out.
+ * and tapping it reads the briefing out. A notification can pass unseen (Do Not Disturb), so a line on Home
+ * says it's ready too, until it has been heard that day.
  */
 object Briefing {
     const val FIRE = "uk.newbroman.dune.BRIEFING"
@@ -69,6 +70,7 @@ object Briefing {
     }
 
     fun run(act: MainActivity, vm: LauncherVM, speak: Boolean): String {
+        if (waiting(act)) heard(act)
         act.lifecycleScope.launch {
             val b = runCatching { compose(act, vm) }.getOrElse { "Couldn't put the briefing together (${it.javaClass.simpleName})" }
             vm.assistantReply = b
@@ -82,7 +84,27 @@ object Briefing {
 
     /** "07:30", or null when the morning briefing is off. */
     fun time(ctx: Context): String? = ctx.getSharedPreferences("dune_ai", 0).getString("briefTime", null)
-    fun setTime(ctx: Context, t: String?) { ctx.getSharedPreferences("dune_ai", 0).edit().putString("briefTime", t).apply(); schedule(ctx) }
+    fun setTime(ctx: Context, t: String?) {
+        ctx.getSharedPreferences("dune_ai", 0).edit().putString("briefTime", t).apply()
+        // a time that has already gone by today starts tomorrow
+        if (waiting(ctx)) heard(ctx)
+        schedule(ctx)
+    }
+
+    /** Is there a briefing to hear: its time has come today, and it hasn't been heard since? Kept apart from the
+     *  notification, so it holds even if that was swiped away, silenced or never shown. */
+    fun waiting(time: String?, now: LocalDateTime, heardOn: String?): Boolean {
+        val t = time?.let { runCatching { LocalTime.parse(it) }.getOrNull() } ?: return false
+        return !now.toLocalTime().isBefore(t) && heardOn != now.toLocalDate().toString()
+    }
+    fun waiting(ctx: Context): Boolean =
+        waiting(time(ctx), LocalDateTime.now(), ctx.getSharedPreferences("dune_ai", 0).getString("briefHeard", null))
+
+    /** Heard for today: the line on Home and the notification both go. */
+    private fun heard(ctx: Context) {
+        ctx.getSharedPreferences("dune_ai", 0).edit().putString("briefHeard", LocalDate.now().toString()).apply()
+        ctx.getSystemService(NotificationManager::class.java).cancel(NOTE)
+    }
 
     private fun pi(ctx: Context) = PendingIntent.getBroadcast(ctx, 7072, Intent(ctx, AlarmReceiver::class.java).setAction(FIRE),
         PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)

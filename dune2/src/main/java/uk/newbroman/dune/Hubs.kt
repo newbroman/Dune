@@ -350,7 +350,7 @@ object HomeHub : Hub {
                 Text("Make Dune your home app  →", color = Sand, fontSize = 15.sp,
                     modifier = Modifier.padding(top = 16.dp).combinedClickable { Actions.homeSettings(ctx) })
             }
-            item { ClockBlock(vm); NextUpLine(vm) }
+            item { ClockBlock(vm); NextUpLine(vm); BriefingLine(vm) }
             if (s.showAssistant.value) item { AssistantBlock(vm) }
             // Below Ask Dune: headings that open when touched (which are open is remembered).
             // One line from each hub; tap a line to go there.

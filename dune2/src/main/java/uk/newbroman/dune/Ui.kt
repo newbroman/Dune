@@ -1564,6 +1564,26 @@ private fun BackupSettings(act: MainActivity) {
     msg?.let { Note(it) }
 }
 
+/** "Morning briefing ready" under the clock, from the time set in Settings until it's heard that day. Tap to hear it. */
+@Composable
+internal fun BriefingLine(vm: LauncherVM) {
+    val act = LocalContext.current as MainActivity
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    val showing = vm.screen == Screen.HOME && vm.currentHub == "home"
+    // Looked at each minute while Home is on screen, and again when an answer changes ("brief me" counts as heard).
+    val ready by produceState(false, vm.resumeTick, showing, vm.assistantReply) {
+        if (!showing) return@produceState
+        lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+            while (true) {
+                value = Briefing.waiting(act)
+                delay(60_000 - System.currentTimeMillis() % 60_000)
+            }
+        }
+    }
+    if (ready) Text("Morning briefing ready  →", color = Sand, fontSize = 15.sp,
+        modifier = Modifier.combinedClickable { vm.assistantReply = Briefing.run(act, vm, speak = true) }.padding(vertical = 8.dp))
+}
+
 /** "Next: Dentist · 14:30 · in 2 h" under the clock, from your calendar (once Dune may read it). */
 @Composable
 internal fun NextUpLine(vm: LauncherVM) {

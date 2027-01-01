@@ -26,6 +26,15 @@ class AssistantPlusTest {
         }
     }
 
+    @Test fun briefingWaitsOnHomeUntilHeard() {
+        val day = LocalDate.of(2027, 1, 2)
+        fun w(h: Int, m: Int, heard: String? = null, time: String? = "08:00") = Briefing.waiting(time, day.atTime(h, m), heard)
+        assertEquals(false, w(7, 59)); assertTrue(w(8, 0)); assertTrue(w(23, 59))
+        assertTrue(w(8, 0, heard = "2027-01-01"))               // yesterday's doesn't count
+        assertEquals(false, w(9, 0, heard = "2027-01-02"))
+        assertEquals(false, w(9, 0, time = null)); assertEquals(false, w(9, 0, time = "junk"))
+    }
+
     @Test fun repeating() {
         p("remind me on the 1st of every month to read the gas meter")!!.let {
             assertEquals("monthly", it.repeat); assertEquals(LocalDate.of(2026, 12, 1), it.date); assertEquals("Read the gas meter", it.what) }

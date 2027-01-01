@@ -274,7 +274,7 @@ fun AiSettings(vm: LauncherVM) {
     Text("Morning briefing", color = Dim, fontSize = 13.sp, modifier = Modifier.padding(top = 14.dp, bottom = 2.dp))
     val bt = remember(tick) { Briefing.time(act) }
     Note("Weather, today's calendar, reminders, tasks and messages since last night. Say “good morning” or “brief me” any time" +
-        if (bt == null) "; or have it ready each morning:" else "; ready each morning at $bt (a notification – tap it to hear it).")
+        if (bt == null) "; or have it ready each morning:" else "; ready each morning at $bt (a notification, and a line on Home until you've heard it – tap either).")
     FlowRow(Modifier.padding(bottom = 4.dp)) {
         listOf("06:30", "07:00", "07:30", "08:00", "08:30", "09:00").forEach { t -> Chip(if (t == bt) "✓ $t" else t) { Briefing.setTime(act, t); tick++ } }
         Chip(if (bt == null) "✓ Off" else "Off") { Briefing.setTime(act, null); tick++ }
